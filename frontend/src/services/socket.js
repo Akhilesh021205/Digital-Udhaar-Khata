@@ -39,6 +39,20 @@ export const initSocket = () => {
     window.dispatchEvent(event);
   });
 
+  socket.on('family_approval_requested', (data) => {
+    try {
+      const storedUser = JSON.parse(localStorage.getItem('udhaar-user') || 'null');
+      if (storedUser && !storedUser.shopOwner && String(storedUser._id) === String(data?.shopOwnerId)) {
+        toast.info(`Approval Request: ${data.name || 'Member'} verified invite code. Open Notifications to Accept or Reject.`, {
+          autoClose: 8000,
+        });
+      }
+    } catch {
+      // safe fail
+    }
+    window.dispatchEvent(new CustomEvent('family_approval_requested', { detail: data }));
+  });
+
   socket.on('disconnect', () => {
     console.log('Disconnected from real-time sync server');
   });

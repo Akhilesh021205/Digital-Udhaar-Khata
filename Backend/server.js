@@ -69,7 +69,9 @@ app.use('/api/reminder', require('./routes/reminderRoutes'));
 app.use('/api/cashfree', require('./routes/reminderRoutes'));
 app.use('/api/cashbook', require('./routes/cashbookRoutes'));
 app.use('/api/ai', require('./routes/aiRoutes'));
-app.use('/api/ai-calls', require('./routes/aiCallRoutes'));
+app.use('/api/family', require('./routes/familyRoutes'));
+app.use('/api/disputes', require('./routes/disputeRoutes'));
+app.use('/api/insights', require('./routes/insightsRoutes'));
 app.use('/api/history', require('./routes/historyRoutes'));
 app.use('/api/backup', require('./routes/backupRoutes'));
 app.use('/api/blockchain', require('./routes/blockchainRoutes'));
@@ -142,27 +144,11 @@ setTimeout(() => {
 app.use(errorHandler);
 
 const socketService = require('./services/socketService');
-const { createExotelVoicebotServer } = require('./voice/exotelVoicebot');
 
 const server = http.createServer(app);
 server.keepAliveTimeout = 65000; // 65 seconds keep-alive timeout
 server.headersTimeout = 66000;    // 66 seconds headers timeout
 socketService.init(server);
-
-// Attach Exotel Voicebot WSS upgrade listener for /exotel/voicebot
-const exotelWss = createExotelVoicebotServer(server);
-server.on('upgrade', (request, socket, head) => {
-  try {
-    const pathname = new URL(request.url, `http://${request.headers.host || 'localhost'}`).pathname;
-    if (pathname === '/exotel/voicebot' || pathname === '/exotel/voicebot/') {
-      exotelWss.handleUpgrade(request, socket, head, (ws) => {
-        exotelWss.emit('connection', ws, request);
-      });
-    }
-  } catch (err) {
-    console.error('[WSS] Upgrade error:', err.message);
-  }
-});
 
 const PORT = process.env.PORT || 4000;
 

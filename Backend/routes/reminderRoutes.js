@@ -163,7 +163,7 @@ router.get('/checkout/:customerId', async (req, res, next) => {
     const lastPayment = await Transaction.findOne({
       customer: customer._id,
       type: 'debit',
-      paymentStatus: 'PAID',
+      paymentStatus: { $in: ['SETTLED', 'PAID', 'Paid'] },
     }).sort({ date: -1 });
 
     let lastPaymentUtr = '';
@@ -175,6 +175,7 @@ router.get('/checkout/:customerId', async (req, res, next) => {
     }
 
     const ownerObj = customer.owner || authResult.owner || {};
+    const gw = ownerObj.paymentGatewayConfig || {};
 
     res.status(200).json({
       success: true,
@@ -192,11 +193,24 @@ router.get('/checkout/:customerId', async (req, res, next) => {
         ownerPhone: ownerObj.phone || '',
         totalUdhaar,
         totalJama,
+        gatewayConfig: {
+          preferredGateway: gw.preferredGateway === 'bank_transfer' ? 'bank_transfer' : 'direct_upi',
+          enableUpi: gw.enableUpi !== false,
+          enableBankTransfer: Boolean(gw.enableBankTransfer && gw.bankAccountNumber && gw.bankIfsc),
+          bankDetails: gw.enableBankTransfer && gw.bankAccountNumber && gw.bankIfsc ? {
+            accountName: gw.bankAccountName || ownerObj.storeName || ownerObj.name || 'Merchant',
+            accountNumber: gw.bankAccountNumber,
+            ifsc: gw.bankIfsc,
+            bankName: gw.bankName || '',
+          } : null,
+        },
         lastPayment: lastPayment ? {
+          transactionId: lastPayment._id,
           amount: lastPayment.amount,
           date: lastPayment.date,
           utr: lastPaymentUtr || lastPayment.utr || '',
           paymentId: lastPayment.razorpayPaymentId || lastPayment.cashfreePaymentId || '',
+          paymentMethod: lastPayment.paymentGroup || lastPayment.paymentMethod || lastPayment.paymentMode || 'online',
           status: lastPayment.paymentStatus || 'SETTLED',
           billImageUrl: lastPayment.billImageUrl || '',
         } : null,
@@ -267,9 +281,17 @@ router.get('/checkout/:customerId/receipt', async (req, res, next) => {
 router.post('/checkout/:customerId/confirm-payment', async (req, res, next) => {
   try {
     const { customerId } = req.params;
-    let { utr, amount, paymentScreenshot } = req.body;
+    let { utr, amount, paymentScreenshot, paymentMethod } = req.body || {};
 
-    const customer = await Customer.findById(customerId);
+    const authResult = await resolveCustomerAndToken(customerId, req);
+    if (!authResult.authorized) {
+      return res.status(authResult.status || 403).json({
+        success: false,
+        message: authResult.message,
+      });
+    }
+
+    const customer = await Customer.findById(authResult.customer._id);
     if (!customer) {
       return res.status(404).json({
         success: false,
@@ -278,7 +300,7 @@ router.post('/checkout/:customerId/confirm-payment', async (req, res, next) => {
     }
 
     const payAmount = amount ? parseFloat(amount) : customer.balance;
-    if (payAmount <= 0) {
+    if (isNaN(payAmount) || payAmount <= 0) {
       return res.status(400).json({
         success: false,
         message: 'Valid payment amount is required.',
@@ -286,6 +308,13 @@ router.post('/checkout/:customerId/confirm-payment', async (req, res, next) => {
     }
 
     let utrStr = (utr || '').toString().trim();
+    const crypto = require('crypto');
+    const screenshotHash = paymentScreenshot
+      ? crypto.createHash('sha256').update(paymentScreenshot).digest('hex')
+      : '';
+    const verificationFlags = [];
+    let ocrDetectedAmount = null;
+
     if (!utrStr || utrStr.toUpperCase() === 'AUTO') {
       if (!paymentScreenshot) {
         return res.status(400).json({
@@ -293,17 +322,19 @@ router.post('/checkout/:customerId/confirm-payment', async (req, res, next) => {
           message: 'Please provide either a valid 12-digit UPI UTR or upload a payment screenshot.',
         });
       }
-      // Extract real UTR / Ref No from payment screenshot via Tesseract OCR
-      const { extractUtrFromScreenshot } = require('../services/ocrService');
-      const ocrUtr = await extractUtrFromScreenshot(paymentScreenshot);
-      
-      if (ocrUtr) {
-        utrStr = ocrUtr;
+      // Extract real UTR / Ref No and visible amount from payment screenshot via Tesseract OCR
+      const { analyzePaymentScreenshot } = require('../services/ocrService');
+      const analysis = await analyzePaymentScreenshot(paymentScreenshot);
+      ocrDetectedAmount = analysis.detectedAmount;
+
+      if (analysis.utr) {
+        utrStr = analysis.utr;
         console.log(`🎯 Real UTR extracted from screenshot via OCR: ${utrStr}`);
       } else {
         const timePart = Date.now().toString().slice(-8);
         const randPart = Math.floor(1000 + Math.random() * 9000).toString();
         utrStr = `${timePart}${randPart}`;
+        verificationFlags.push('UTR not auto-detected in screenshot (Manual review recommended)');
       }
     } else if (utrStr.length < 8 || utrStr.length > 22 || !/^[a-zA-Z0-9]+$/.test(utrStr)) {
       return res.status(400).json({
@@ -312,11 +343,15 @@ router.post('/checkout/:customerId/confirm-payment', async (req, res, next) => {
       });
     }
 
-    // 1. Check for duplicate UTR if manual UTR entered
+    // 1. Check for duplicate UTR or duplicate screenshot hash
     const Transaction = require('../models/Transaction');
     if (utrStr && !utrStr.startsWith('SS')) {
       const existingTx = await Transaction.findOne({
-        description: new RegExp(`UTR:\\s*${utrStr}`, 'i'),
+        $or: [
+          { utr: utrStr },
+          { description: new RegExp(`UTR:\\s*${utrStr}`, 'i') },
+          { description: new RegExp(`Ref:\\s*${utrStr}`, 'i') },
+        ],
       });
       if (existingTx) {
         return res.status(400).json({
@@ -326,6 +361,35 @@ router.post('/checkout/:customerId/confirm-payment', async (req, res, next) => {
       }
     }
 
+    if (screenshotHash) {
+      const reusedScreenshotTx = await Transaction.findOne({ screenshotHash });
+      if (reusedScreenshotTx) {
+        return res.status(400).json({
+          success: false,
+          message: 'Duplicate Claim Blocked: This exact payment screenshot was already used for an earlier transaction.',
+        });
+      }
+    }
+
+    // Check suspicious signals: amount mismatch in OCR or rapid duplicate claim within 5 minutes
+    if (ocrDetectedAmount && Math.abs(ocrDetectedAmount - payAmount) > 1) {
+      verificationFlags.push(`Amount mismatch: claimed ₹${payAmount}, screenshot shows ₹${ocrDetectedAmount}`);
+    }
+    const fiveMinsAgo = new Date(Date.now() - 5 * 60 * 1000);
+    const rapidRepeat = await Transaction.findOne({
+      customer: customer._id,
+      type: 'debit',
+      amount: payAmount,
+      createdAt: { $gte: fiveMinsAgo },
+    });
+    if (rapidRepeat) {
+      verificationFlags.push('Rapid repeat payment claim within 5 minutes for identical amount');
+    }
+
+    const verificationStatus = verificationFlags.length > 0 ? 'flagged_suspicious' : 'verified';
+
+    const methodNormalized = paymentMethod === 'bank_transfer' ? 'bank_transfer' : 'upi';
+
     // Create the transaction as SETTLED
     const transaction = await Transaction.create({
       owner: customer.owner,
@@ -334,11 +398,16 @@ router.post('/checkout/:customerId/confirm-payment', async (req, res, next) => {
       amount: payAmount,
       description: paymentScreenshot 
         ? `Online Payment (Screenshot Verified, Ref: ${utrStr})` 
-        : `Online UPI Payment (UTR: ${utrStr})`,
+        : `Direct ${methodNormalized === 'bank_transfer' ? 'Bank Transfer' : 'UPI'} Payment (UTR: ${utrStr})`,
       billImageUrl: paymentScreenshot || '',
+      screenshotHash,
+      verificationStatus,
+      verificationFlags,
       date: new Date(),
       paymentStatus: 'SETTLED',
-      paymentMode: 'upi',
+      paymentMode: methodNormalized === 'bank_transfer' ? 'online' : 'upi',
+      paymentMethod: methodNormalized,
+      paymentGroup: methodNormalized,
       utr: utrStr,
     });
 
@@ -352,16 +421,24 @@ router.post('/checkout/:customerId/confirm-payment', async (req, res, next) => {
       { $set: { paymentStatus: 'SETTLED' } }
     );
 
-    // Settle balance
+    // Settle balance & award Loyalty Points for timely payment
+    const { applyLoyaltyRewardForPayment } = require('../services/loyaltyService');
+    applyLoyaltyRewardForPayment(customer, payAmount);
     customer.balance = Math.max(0, customer.balance - payAmount);
     customer.lastPaymentDate = new Date();
     customer.totalTransactions = (customer.totalTransactions || 0) + 1;
     await customer.save();
 
-    // Trigger auto email via AI Bot
-    if (customer.email) {
-      const { sendTransactionEmail } = require('../services/transactionMailService');
-      sendTransactionEmail(transaction._id).catch(err => console.error('Error sending auto-receipt:', err));
+    // Trigger automatic Khata AI PDF Email + SMS Bill Receipt
+    const { sendAutomatedBillNotifications } = require('../services/transactionMailService');
+    const notifications = await sendAutomatedBillNotifications(transaction._id).catch((err) => {
+      console.error('Error sending automated bill notifications:', err);
+      return null;
+    });
+
+    if (authResult.token) {
+      const { markTokenUsed } = require('../services/paymentTokenService');
+      await markTokenUsed(authResult.token, transaction._id).catch(() => {});
     }
 
     // Log to permanent customer history
@@ -373,7 +450,7 @@ router.post('/checkout/:customerId/confirm-payment', async (req, res, next) => {
       customerPhone: customer.phone,
       transactionId: transaction._id,
       type: 'debit',
-      amount: parseFloat(amount),
+      amount: payAmount,
       description: paymentScreenshot ? `Online Payment (Payment Verified, Ref: ${utrStr})` : `Online UPI Payment (UTR: ${utrStr})`,
       billImageUrl: paymentScreenshot || '',
       date: new Date(),
@@ -381,6 +458,11 @@ router.post('/checkout/:customerId/confirm-payment', async (req, res, next) => {
     });
 
     // Real-time socket notification to shopkeeper dashboard
+    const cache = require('../utils/cache');
+    cache.invalidatePrefix(`history_${customer.owner}`);
+    cache.invalidatePrefix(`txns_${customer.owner}`);
+    cache.invalidatePrefix(`stats_${customer.owner}`);
+
     const socketService = require('../services/socketService');
     socketService.emitRefresh('transactions');
     socketService.emitRefresh('customers');
@@ -397,14 +479,18 @@ router.post('/checkout/:customerId/confirm-payment', async (req, res, next) => {
 
     res.status(200).json({
       success: true,
-      message: 'Payment verified and receipt generated successfully.',
+      message: 'Payment verified, saved to transaction history, and Khata AI bill sent!',
       data: {
+        transactionId: transaction._id,
         balance: customer.balance,
         transactionStatus: 'PAID',
+        notifications,
         lastPayment: {
           id: transaction._id,
+          transactionId: transaction._id,
           amount: transaction.amount,
           utr: utrStr,
+          paymentMethod: methodNormalized,
           date: transaction.date,
           status: 'PAID',
         }
@@ -419,7 +505,7 @@ router.post('/checkout/:customerId/confirm-payment', async (req, res, next) => {
 router.post('/checkout/:customerId/upload-screenshot', async (req, res, next) => {
   try {
     const { customerId } = req.params;
-    const { paymentScreenshot, orderId, paymentId } = req.body || {};
+    const { paymentScreenshot, orderId, paymentId, transactionId } = req.body || {};
 
     if (!paymentScreenshot) {
       return res.status(400).json({
@@ -442,6 +528,9 @@ router.post('/checkout/:customerId/upload-screenshot', async (req, res, next) =>
     }
 
     let queryConditions = [];
+    if (transactionId && mongoose.Types.ObjectId.isValid(transactionId)) {
+      queryConditions.push({ _id: transactionId });
+    }
     if (paymentId) {
       queryConditions.push({ cashfreePaymentId: String(paymentId) });
       queryConditions.push({ razorpayPaymentId: String(paymentId) });
@@ -481,6 +570,10 @@ router.post('/checkout/:customerId/upload-screenshot', async (req, res, next) =>
         { transactionId: transaction._id },
         { $set: { billImageUrl: paymentScreenshot } }
       );
+
+      const cache = require('../utils/cache');
+      cache.invalidatePrefix(`history_${customer.owner}`);
+      cache.invalidatePrefix(`txns_${customer.owner}`);
 
       const socketService = require('../services/socketService');
       socketService.emitRefresh('transactions');
@@ -552,7 +645,15 @@ router.post('/checkout/:customerId/create-order', async (req, res, next) => {
     }
 
     const orderId = `order_${String(customer._id).slice(-6)}_${Date.now()}`;
-    const { appId, secretKey, isSandbox, baseUrl } = getCashfreeConfig();
+    const ownerId = customer.owner?._id || customer.owner;
+    const { appId, secretKey, isSandbox, baseUrl } = await getCashfreeConfig(ownerId);
+
+    if (!appId || !secretKey) {
+      return res.status(500).json({
+        success: false,
+        message: 'Cashfree API keys (CASHFREE_CLIENT_ID / CASHFREE_CLIENT_SECRET) are missing in server environment variables.',
+      });
+    }
 
     let cleanPhone = customer.phone ? customer.phone.replace(/\D/g, '').slice(-10) : '';
     if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
@@ -570,7 +671,8 @@ router.post('/checkout/:customerId/create-order', async (req, res, next) => {
         customer_name: customer.name || 'Valued Customer'
       },
       order_meta: {
-        return_url: `${getFrontendUrl()}/pay/${customerId}?order_id={order_id}`
+        return_url: `${getFrontendUrl()}/pay/${customerId}?order_id={order_id}`,
+        payment_methods: 'cc,dc,upi,nb'
       }
     };
 
@@ -630,7 +732,7 @@ router.get('/checkout/:customerId/verify-payment/:orderId', async (req, res, nex
       return res.status(404).json({ success: false, message: 'Customer not found.' });
     }
 
-    const { orderStatus, orderAmount, payment } = await verifyCashfreeOrder(orderId);
+    const { orderStatus, orderAmount, payment } = await verifyCashfreeOrder(orderId, customer.owner);
 
     if (orderStatus === 'PAID' || (payment && payment.paymentStatus === 'SUCCESS')) {
       const result = await processVerifiedPayment({
@@ -642,6 +744,7 @@ router.get('/checkout/:customerId/verify-payment/:orderId', async (req, res, nex
         paymentMethod: payment?.paymentMethod || 'upi',
         paymentGroup: payment?.paymentGroup || 'upi',
         paymentTimestamp: payment?.paymentTime,
+        token: authResult.token,
         source: 'API Verification'
       });
 
@@ -764,11 +867,17 @@ router.post('/checkout/:customerId/create-razorpay-order', async (req, res, next
       payAmount = requested;
     }
 
-    const rzpOrder = await createRazorpayOrder(payAmount, customer._id.toString(), {
-      customerName: customer.name,
-      customerPhone: customer.phone,
-      paymentToken: authResult.token || '',
-    });
+    const ownerId = customer.owner?._id || customer.owner;
+    const rzpOrder = await createRazorpayOrder(
+      payAmount,
+      customer._id.toString(),
+      {
+        customerName: customer.name,
+        customerPhone: customer.phone,
+        paymentToken: authResult.token || '',
+      },
+      ownerId
+    );
 
     console.log(`💳 Razorpay Order Created: ${rzpOrder.orderId} for customer ${customer.name}, Amount: ₹${payAmount}`);
 
@@ -811,8 +920,15 @@ router.post('/checkout/:customerId/verify-razorpay-payment', async (req, res, ne
       });
     }
 
+    const customerOwnerId = authResult.customer?.owner?._id || authResult.customer?.owner || null;
+
     // 1. Cryptographic HMAC-SHA256 signature verification
-    const isValid = verifyRazorpaySignature(razorpay_order_id, razorpay_payment_id, razorpay_signature);
+    const isValid = await verifyRazorpaySignature(
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+      customerOwnerId
+    );
     if (!isValid) {
       console.warn(`⚠️ Razorpay Payment Signature verification failed for order: ${razorpay_order_id}`);
       return res.status(400).json({
@@ -824,7 +940,7 @@ router.post('/checkout/:customerId/verify-razorpay-payment', async (req, res, ne
     // 2. Fetch ground truth payment record from Razorpay API where available
     let rzpPayment;
     try {
-      rzpPayment = await fetchRazorpayPayment(razorpay_payment_id);
+      rzpPayment = await fetchRazorpayPayment(razorpay_payment_id, customerOwnerId);
     } catch (rzpErr) {
       console.warn(`⚠️ Razorpay API fetch failed (${rzpErr.message}), relying on cryptographic signature.`);
     }
@@ -863,6 +979,13 @@ router.post('/checkout/:customerId/verify-razorpay-payment', async (req, res, ne
       return res.status(400).json({ success: false, message: 'Invalid payment amount detected.' });
     }
 
+    const detectedMethod = rzpPayment?.method || req.body?.preferredMethod || 'razorpay';
+    const detectedUtr =
+      rzpPayment?.acquirer_data?.rrn ||
+      rzpPayment?.acquirer_data?.upi_transaction_id ||
+      rzpPayment?.acquirer_data?.bank_transaction_id ||
+      razorpay_payment_id;
+
     // 3. Process verified payment idempotently and update ledger exactly once
     const result = await processVerifiedRazorpayPayment({
       customerId: customer._id,
@@ -871,6 +994,9 @@ router.post('/checkout/:customerId/verify-razorpay-payment', async (req, res, ne
       signature: razorpay_signature,
       amount: verifiedAmount,
       token: authResult.token,
+      paymentMethod: detectedMethod,
+      paymentGroup: detectedMethod,
+      utr: detectedUtr,
       source: 'Razorpay Verification Route',
     });
 
@@ -883,6 +1009,7 @@ router.post('/checkout/:customerId/verify-razorpay-payment', async (req, res, ne
         paymentId: result.transaction.razorpayPaymentId,
         orderId: result.transaction.razorpayOrderId,
         utr: result.transaction.utr,
+        paymentMethod: result.transaction.paymentMethod,
         amount: result.transaction.amount,
         date: result.transaction.date,
         paymentStatus: 'PAID',
@@ -958,9 +1085,10 @@ router.post('/send-whatsapp', sendCloudWhatsApp);
 // On-demand payment link generation for sharing via WhatsApp, SMS, or direct copy
 router.post('/generate-link/:customerId', async (req, res, next) => {
   try {
+    const ownerId = req.shopOwnerId || req.user._id;
     const customer = await Customer.findOne({
       _id: req.params.customerId,
-      owner: req.user._id,
+      owner: ownerId,
     });
     if (!customer) {
       return res.status(404).json({ success: false, message: 'Customer not found.' });
@@ -969,7 +1097,7 @@ router.post('/generate-link/:customerId', async (req, res, next) => {
     const clientOrigin = req.headers.origin || (req.headers.referer ? new URL(req.headers.referer).origin : null);
     const baseUrl = clientOrigin && !clientOrigin.includes('localhost') ? clientOrigin : undefined;
 
-    const { paymentUrl, rawToken, expiresAt } = await generatePaymentLink(customer._id, req.user._id, { baseUrl });
+    const { paymentUrl, rawToken, expiresAt } = await generatePaymentLink(customer._id, ownerId, { baseUrl });
 
     res.status(200).json({
       success: true,

@@ -2,6 +2,7 @@ import { useState, useEffect, useContext, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import API, { getCachedData } from '../api/axios';
 import { getDeterministicPrediction, getCustomerBadges } from '../utils/prediction';
+import { hasPermission } from '../utils/permissions';
 import { useSocketSync } from '../hooks/useSocketSync';
 import Header from '../components/Layout/Header';
 import Modal from '../components/Common/Modal';
@@ -12,10 +13,11 @@ import { AuthContext } from '../context/AuthContext';
 import { toast } from 'react-toastify';
 import LocationAddressInput, { navigateToAddress } from '../components/Common/LocationAddressInput';
 import { geocodeAddressText, buildAddressQuery } from '../utils/geocoder';
+import { sendSmsReminderForCustomer } from '../utils/smsReminder';
+import ProofPhotoInput from '../components/Common/ProofPhotoInput';
 import { HiOutlinePlus, HiOutlineSearch, HiOutlineTrash, HiOutlineMicrophone, HiOutlineX, HiOutlineCheckCircle, HiOutlineExclamation, HiOutlineClock, HiOutlineMail, HiOutlineArrowUp, HiOutlineArrowDown, HiOutlineLocationMarker, HiOutlineExternalLink, HiOutlineSparkles, HiOutlinePhone, HiOutlineChevronRight, HiOutlineLightBulb } from 'react-icons/hi';
 import { FaWhatsapp, FaSms, FaMobileAlt, FaPhone } from 'react-icons/fa';
 import { useSpeechToText } from '../hooks/useSpeechToText';
-import AiVoiceCallModal from '../components/AI/AiVoiceCallModal';
 
 const defaultUserSvg = `
 <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -77,6 +79,8 @@ const customerPresets = [
 const CustomersPage = () => {
   const { t, lang } = useLanguage();
   const { user } = useContext(AuthContext);
+  const canAddTransaction = hasPermission(user, 'canAddTransaction');
+  const canDeleteTransaction = hasPermission(user, 'canDeleteTransaction');
   const [customers, setCustomers] = useState(() => {
     const cached = getCachedData('/customers') || getCachedData('/customers?sort=balance-high');
     const raw = cached?.data || [];
@@ -102,7 +106,6 @@ const CustomersPage = () => {
   const [searchInput, setSearchInput] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
-  const [selectedCallCustomer, setSelectedCallCustomer] = useState(null);
   const [form, setForm] = useState({
     name: '',
     phone: '',
@@ -123,6 +126,7 @@ const CustomersPage = () => {
   });
   const [submitting, setSubmitting] = useState(false);
   const [sendingEmail, setSendingEmail] = useState({});
+  const [sendingSms, setSendingSms] = useState({});
   const [isGeocoding, setIsGeocoding] = useState(false);
   const [geocodeDetectedAddr, setGeocodeDetectedAddr] = useState('');
   const fileInputRef = useRef(null);
@@ -183,14 +187,14 @@ const CustomersPage = () => {
 
   // Quick transaction state
   const [quickTxn, setQuickTxn] = useState(null); // { customer, type }
-  const [quickForm, setQuickForm] = useState({ amount: '', description: '', paymentMode: 'cash', date: new Date().toISOString().split('T')[0] });
+  const [quickForm, setQuickForm] = useState({ amount: '', description: '', paymentMode: 'cash', date: new Date().toISOString().split('T')[0], billImageUrl: '' });
   const [quickSubmitting, setQuickSubmitting] = useState(false);
 
   const openQuickTxn = (e, customer, type) => {
     e.preventDefault();
     e.stopPropagation();
     setQuickTxn({ customer, type });
-    setQuickForm({ amount: '', description: '', paymentMode: 'cash', date: new Date().toISOString().split('T')[0] });
+    setQuickForm({ amount: '', description: '', paymentMode: 'cash', date: new Date().toISOString().split('T')[0], billImageUrl: '' });
   };
 
   const handleQuickTxn = async (e) => {
@@ -205,6 +209,7 @@ const CustomersPage = () => {
         description: quickForm.description,
         date: quickForm.date ? new Date(quickForm.date).toISOString() : new Date().toISOString(),
         paymentMode: quickTxn.type === 'debit' ? quickForm.paymentMode : 'none',
+        billImageUrl: quickForm.billImageUrl || '',
       });
       toast.success(quickTxn.type === 'credit' ? `Udhaar recorded for ${quickTxn.customer.name}!` : `Payment received from ${quickTxn.customer.name}!`);
       setQuickTxn(null);
@@ -334,6 +339,18 @@ const CustomersPage = () => {
     }
   };
 
+  const handleSmsBill = async (e, customer) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    setSendingSms(prev => ({ ...prev, [customer._id]: true }));
+    try {
+      await sendSmsReminderForCustomer(customer, user?.storeName || user?.name);
+    } finally {
+      setSendingSms(prev => ({ ...prev, [customer._id]: false }));
+    }
+  };
+
   if (loading && customers.length === 0) {
     return (
       <div className="min-h-screen">
@@ -460,9 +477,10 @@ const CustomersPage = () => {
         </Link>
       </div>
 
-      {/* Action Buttons: Identical options on EVERY customer card */}
+      {/* Action Buttons: Strictly gated by Primary Owner permissions */}
       <div className="flex flex-col gap-2 pt-2.5 border-t border-soft-gray/40">
         {/* Row 1: Primary Ledger Transactions */}
+        {canAddTransaction && (
         <div className="grid grid-cols-2 gap-2">
           <button
             title="You Gave — Record Udhaar"
@@ -479,23 +497,13 @@ const CustomersPage = () => {
             <HiOutlineArrowDown size={13} /> You Got
           </button>
         </div>
+        )}
 
-        {/* Row 2: Communication, Statement & Delete */}
-        <div className="flex items-center gap-2">
+        {/* Row 2: Email Bill, SMS Reminder & Delete */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
           <button
-            title="Start AI Voice Call Assistant"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setSelectedCallCustomer(c);
-            }}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 bg-gradient-to-r from-orange to-orange-hover hover:from-orange-hover hover:to-orange text-white text-xs font-bold rounded-xl border-none cursor-pointer transition-all shadow-xs hover:shadow"
-          >
-            <HiOutlinePhone size={13} /> AI Call
-          </button>
-          <button
-            className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 bg-orange/10 hover:bg-orange/20 text-orange text-xs font-bold rounded-xl border-none cursor-pointer transition-colors"
-            title="Send Email Statement / Reminder"
+            className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-2 sm:px-2.5 bg-orange/10 hover:bg-orange/20 text-orange text-[11px] sm:text-xs font-bold rounded-xl border-none cursor-pointer transition-colors whitespace-nowrap"
+            title="Send Email Statement / PDF Bill"
             onClick={(e) => handleEmailRemind(e, c)}
             disabled={sendingEmail[c._id]}
           >
@@ -507,16 +515,31 @@ const CustomersPage = () => {
             Email
           </button>
           <button
-            className="p-2 text-slate-gray hover:text-red-give hover:bg-red-give/10 rounded-xl cursor-pointer flex items-center justify-center border-none bg-transparent transition-colors shrink-0"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setDeleteId(c._id);
-            }}
-            title={t('delete')}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-2 sm:px-2.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-[11px] sm:text-xs font-bold rounded-xl border-none cursor-pointer transition-colors whitespace-nowrap"
+            title="Send Payment Reminder via Phone SMS"
+            onClick={(e) => handleSmsBill(e, c)}
+            disabled={sendingSms[c._id]}
           >
-            <HiOutlineTrash size={16} />
+            {sendingSms[c._id] ? (
+              <span className="w-3.5 h-3.5 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+            ) : (
+              <FaSms size={13} />
+            )}
+            <span>SMS Reminder</span>
           </button>
+          {canDeleteTransaction && (
+            <button
+              className="p-2 text-slate-gray hover:text-red-give hover:bg-red-give/10 rounded-xl cursor-pointer flex items-center justify-center border-none bg-transparent transition-colors shrink-0"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setDeleteId(c._id);
+              }}
+              title={t('delete')}
+            >
+              <HiOutlineTrash size={16} />
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -549,39 +572,49 @@ const CustomersPage = () => {
             </button>
           )}
         </div>
-        <button
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-orange hover:bg-orange-hover text-white rounded-xl text-sm font-bold border-none cursor-pointer transition-all shadow-sm hover:shadow"
-          onClick={() => setShowForm(true)}
-        >
-          <HiOutlinePlus size={16} /> {t('addCustomer')}
-        </button>
+        {canAddTransaction && (
+          <button
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-orange hover:bg-orange-hover text-white rounded-xl text-sm font-bold border-none cursor-pointer transition-all shadow-sm hover:shadow"
+            onClick={() => setShowForm(true)}
+          >
+            <HiOutlinePlus size={16} /> {t('addCustomer')}
+          </button>
+        )}
       </div>
 
       {customerList.length === 0 ? (
         search ? (
           <div className="bg-pure-white border border-soft-gray rounded-2xl p-12 text-center shadow-sm space-y-4 max-w-xl mx-auto">
             <h3 className="text-lg font-bold text-deep-navy mb-0">No customer found matching "{search}"</h3>
-            <p className="text-sm text-slate-gray mt-0">Would you like to add them to your ledger?</p>
-            <button
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-orange hover:bg-orange-hover text-white rounded-xl text-sm font-bold border-none cursor-pointer transition-all shadow-sm hover:shadow"
-              onClick={() => {
-                setForm(prev => ({ ...prev, name: search }));
-                setShowForm(true);
-              }}
-            >
-              <HiOutlinePlus size={16} /> Add "{search}"
-            </button>
+            {canAddTransaction && (
+              <>
+                <p className="text-sm text-slate-gray mt-0">Would you like to add them to your ledger?</p>
+                <button
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-orange hover:bg-orange-hover text-white rounded-xl text-sm font-bold border-none cursor-pointer transition-all shadow-sm hover:shadow"
+                  onClick={() => {
+                    setForm(prev => ({ ...prev, name: search }));
+                    setShowForm(true);
+                  }}
+                >
+                  <HiOutlinePlus size={16} /> Add "{search}"
+                </button>
+              </>
+            )}
           </div>
         ) : (
           <div className="bg-pure-white border border-soft-gray rounded-2xl p-12 text-center shadow-sm space-y-4 max-w-xl mx-auto">
             <h3 className="text-lg font-bold text-deep-navy mb-0">{t('noCustomers')}</h3>
-            <p className="text-sm text-slate-gray mt-0">{t('addFirstCustomer')}</p>
-            <button
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-orange hover:bg-orange-hover text-white rounded-xl text-sm font-bold border-none cursor-pointer transition-all shadow-sm hover:shadow"
-              onClick={() => setShowForm(true)}
-            >
-              <HiOutlinePlus size={16} /> {t('addCustomer')}
-            </button>
+            {canAddTransaction && (
+              <>
+                <p className="text-sm text-slate-gray mt-0">{t('addFirstCustomer')}</p>
+                <button
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-orange hover:bg-orange-hover text-white rounded-xl text-sm font-bold border-none cursor-pointer transition-all shadow-sm hover:shadow"
+                  onClick={() => setShowForm(true)}
+                >
+                  <HiOutlinePlus size={16} /> {t('addCustomer')}
+                </button>
+              </>
+            )}
           </div>
         )
       ) : (
@@ -779,59 +812,6 @@ const CustomersPage = () => {
             )}
           </div>
 
-          {/* AI Voice Assistant Configuration */}
-          <div className="p-3 bg-orange/5 dark:bg-orange-950/20 border border-orange/20 rounded-xl space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-deep-navy dark:text-white flex items-center gap-1.5">
-                <HiOutlineSparkles size={16} className="text-orange" /> AI Voice Assistant Settings
-              </span>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={form.aiReminderEnabled}
-                  onChange={(e) => setForm({ ...form, aiReminderEnabled: e.target.checked })}
-                  className="sr-only peer"
-                />
-                <div className="w-9 h-5 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-orange"></div>
-                <span className="ml-2 text-xs font-bold text-slate-gray">
-                  {form.aiReminderEnabled ? 'ON' : 'OFF'}
-                </span>
-              </label>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1 min-w-0">
-                <label className="block text-[11px] font-bold text-slate-gray uppercase tracking-wider">
-                  Preferred Language
-                </label>
-                <select
-                  className="w-full min-w-0 px-3 py-2 bg-pure-white border border-soft-gray rounded-lg text-xs font-semibold focus:outline-none focus:border-orange"
-                  value={form.preferredLanguage}
-                  onChange={(e) =>
-                    setForm({ ...form, preferredLanguage: e.target.value })
-                  }
-                >
-                  <option value="te-IN">Telugu (తెలుగు)</option>
-                  <option value="hi-IN">Hindi (हिंदी)</option>
-                  <option value="en-IN">English</option>
-                  <option value="ta-IN">Tamil (தமிழ்)</option>
-                  <option value="kn-IN">Kannada (ಕನ್ನಡ)</option>
-                </select>
-              </div>
-
-              <div className="space-y-1 min-w-0">
-                <label className="block text-[11px] font-bold text-slate-gray uppercase tracking-wider">Phone Type</label>
-                <select
-                  className="w-full px-3 py-2 bg-pure-white border border-soft-gray rounded-lg text-xs font-semibold focus:outline-none focus:border-orange"
-                  value={form.phoneType}
-                  onChange={(e) => setForm({ ...form, phoneType: e.target.value })}
-                >
-                  <option value="smartphone">Smartphone</option>
-                  <option value="basic">Basic Phone (Feature)</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
           <div className="flex justify-end gap-3 pt-3 border-t border-soft-gray">
             <button type="button" className="px-4 py-2.5 bg-transparent border border-soft-gray text-slate-gray hover:bg-slate-gray/5 rounded-xl text-sm font-semibold cursor-pointer transition-colors" onClick={() => setShowForm(false)}>{t('cancel')}</button>
             <button type="submit" className="px-5 py-2.5 bg-orange hover:bg-orange-hover text-white rounded-xl text-sm font-bold border-none cursor-pointer transition-colors shadow-sm" disabled={submitting}>{submitting ? t('saving') : t('save')}</button>
@@ -968,6 +948,11 @@ const CustomersPage = () => {
               />
             </div>
 
+            <ProofPhotoInput
+              value={quickForm.billImageUrl || ''}
+              onChange={(val) => setQuickForm((prev) => ({ ...prev, billImageUrl: val }))}
+            />
+
             {/* Live Preview Card */}
             {quickForm.amount && parseFloat(quickForm.amount) > 0 && (() => {
               const currentBal = quickTxn.customer.balance;
@@ -1095,13 +1080,6 @@ const CustomersPage = () => {
           </div>
         </div>
       )}
-      {/* AI Voice Call Simulator Modal */}
-      <AiVoiceCallModal
-        isOpen={!!selectedCallCustomer}
-        onClose={() => setSelectedCallCustomer(null)}
-        customer={selectedCallCustomer}
-        onCallCompleted={fetchCustomers}
-      />
     </>
   );
 };

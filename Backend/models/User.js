@@ -106,6 +106,77 @@ const userSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    // Direct Payment & Notification Preferences (Zero API Keys: UPI ID, QR, Bank Transfer, Native Device SMS)
+    paymentGatewayConfig: {
+      preferredGateway: {
+        type: String,
+        enum: ['direct_upi', 'bank_transfer', 'razorpay', 'cashfree'],
+        default: 'direct_upi',
+      },
+      enableUpi: { type: Boolean, default: true },
+      enableBankTransfer: { type: Boolean, default: false },
+      enableCards: { type: Boolean, default: false },
+      enableNetbanking: { type: Boolean, default: false },
+      bankAccountName: { type: String, trim: true, default: '' },
+      bankAccountNumber: { type: String, trim: true, default: '' },
+      bankIfsc: { type: String, trim: true, uppercase: true, default: '' },
+      bankName: { type: String, trim: true, default: '' },
+    },
+    smsConfig: {
+      enabled: { type: Boolean, default: true },
+      autoSendOnPayment: { type: Boolean, default: true },
+      autoSendOnCredit: { type: Boolean, default: true },
+    },
+    // Family / Employee Multi-User Khata Access
+    profileId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    shopOwner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    familyRoleLabel: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    invitedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    inviteStatus: {
+      type: String,
+      enum: ['active', 'pending_verification', 'pending_owner_approval'],
+      default: 'active',
+    },
+    inviteVerificationCode: {
+      type: String,
+      default: '',
+    },
+    inviteEmailToken: {
+      type: String,
+      default: '',
+    },
+    inviteCodeExpires: {
+      type: Date,
+      default: null,
+    },
+    inviteVerifyAttempts: {
+      type: Number,
+      default: 0,
+    },
+    permissions: {
+      canViewCustomers: { type: Boolean, default: true },
+      canAddTransaction: { type: Boolean, default: true },
+      canEditLedger: { type: Boolean, default: false },
+      canDeleteTransaction: { type: Boolean, default: false },
+      canViewAnalytics: { type: Boolean, default: true },
+      canManageFamily: { type: Boolean, default: false },
+    },
   },
   {
     timestamps: true,

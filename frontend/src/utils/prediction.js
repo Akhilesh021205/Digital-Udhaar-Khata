@@ -1,10 +1,18 @@
 /**
- * Calculates customer credit score and risk prediction.
+ * Calculates customer credit score, risk prediction, and estimated repayment date.
  * - New customer with 0 transactions -> 'new'
  * - Customer with cleared balance (balance === 0, transactions > 0) -> 'cleared'
  * - Customer taking khata with on-time record -> 'trusted'
  * - Customer with overdue balance -> 'delay' or 'risky'
  */
+const formatEstimatedDate = (dateObj) => {
+  return dateObj.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+};
+
 export const getDeterministicPrediction = (customerOrId, name = '') => {
   let customer = {};
   if (typeof customerOrId === 'object' && customerOrId !== null) {
@@ -14,17 +22,29 @@ export const getDeterministicPrediction = (customerOrId, name = '') => {
   }
 
   const balance = typeof customer.balance === 'number' ? customer.balance : 0;
-  const totalTxns = typeof customer.totalTransactions === 'number' 
-    ? customer.totalTransactions 
+  const totalTxns = typeof customer.totalTransactions === 'number'
+    ? customer.totalTransactions
     : (Array.isArray(customer.transactions) ? customer.transactions.length : 0);
   const paymentDueDate = customer.paymentDueDate;
+
+  const computeExpectedDate = (daysAhead) => {
+    if (paymentDueDate && new Date(paymentDueDate) > new Date()) {
+      return formatEstimatedDate(new Date(paymentDueDate));
+    }
+    const d = new Date();
+    d.setDate(d.getDate() + daysAhead);
+    return formatEstimatedDate(d);
+  };
 
   // 1. Brand new customer with 0 transactions
   if (totalTxns === 0) {
     return {
       creditScore: 750,
       duePrediction: 'new',
-      riskLevel: 'low'
+      riskLevel: 'low',
+      estimatedCollectionDate: null,
+      estimateNote: 'No credit history yet',
+      isEstimate: true,
     };
   }
 
@@ -33,7 +53,10 @@ export const getDeterministicPrediction = (customerOrId, name = '') => {
     return {
       creditScore: 850,
       duePrediction: 'cleared',
-      riskLevel: 'low'
+      riskLevel: 'low',
+      estimatedCollectionDate: null,
+      estimateNote: 'All dues cleared',
+      isEstimate: true,
     };
   }
 
@@ -42,7 +65,10 @@ export const getDeterministicPrediction = (customerOrId, name = '') => {
     return {
       creditScore: 820,
       duePrediction: 'trusted',
-      riskLevel: 'low'
+      riskLevel: 'low',
+      estimatedCollectionDate: null,
+      estimateNote: 'Advance credit held',
+      isEstimate: true,
     };
   }
 
@@ -59,7 +85,10 @@ export const getDeterministicPrediction = (customerOrId, name = '') => {
     return {
       creditScore: 590,
       duePrediction: 'risky',
-      riskLevel: 'high'
+      riskLevel: 'high',
+      estimatedCollectionDate: computeExpectedDate(10),
+      estimateNote: 'Overdue estimate based on risk tier',
+      isEstimate: true,
     };
   }
 
@@ -68,19 +97,28 @@ export const getDeterministicPrediction = (customerOrId, name = '') => {
     return {
       creditScore: 780,
       duePrediction: 'trusted',
-      riskLevel: 'low'
+      riskLevel: 'low',
+      estimatedCollectionDate: computeExpectedDate(4),
+      estimateNote: 'Estimate based on past repayment speed',
+      isEstimate: true,
     };
   } else if (balance <= 10000) {
     return {
       creditScore: 670,
       duePrediction: 'delay',
-      riskLevel: 'medium'
+      riskLevel: 'medium',
+      estimatedCollectionDate: computeExpectedDate(7),
+      estimateNote: 'Estimate based on medium-ticket history',
+      isEstimate: true,
     };
   } else {
     return {
       creditScore: 610,
       duePrediction: 'risky',
-      riskLevel: 'high'
+      riskLevel: 'high',
+      estimatedCollectionDate: computeExpectedDate(14),
+      estimateNote: 'Estimate based on high outstanding balance',
+      isEstimate: true,
     };
   }
 };
@@ -94,7 +132,7 @@ export const getCustomerBadges = (customer = {}) => {
   const totalTxns = typeof customer.totalTransactions === 'number'
     ? customer.totalTransactions
     : (Array.isArray(customer.transactions) ? customer.transactions.length : 0);
-  
+
   const rawPrediction = customer.duePrediction;
   const hasHistory = totalTxns > 0 || rawPrediction === 'cleared' || rawPrediction === 'delay' || rawPrediction === 'risky';
 
@@ -112,7 +150,6 @@ export const getCustomerBadges = (customer = {}) => {
     balanceTypeClass = "bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-400 border border-purple-200/50 dark:border-purple-800/40";
     leftBorder = "border-l-4 border-l-purple-500";
   } else {
-    // balance === 0
     if (hasHistory) {
       balanceTypeLabel = "SETTLED";
       balanceTypeClass = "bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-400 border border-teal-200/60 dark:border-teal-800/40";
@@ -131,12 +168,10 @@ export const getCustomerBadges = (customer = {}) => {
 
   if (balance === 0) {
     if (hasHistory) {
-      // Customer had taken khata and cleared it
       statusLabel = "CLEARED";
       statusDotColor = "bg-teal-500";
       statusClass = "bg-teal-50 text-teal-700 border-teal-200/60 dark:bg-teal-950/40 dark:text-teal-400";
     } else {
-      // New customer added with 0 due, has not started taking khata
       statusLabel = "NEW";
       statusDotColor = "bg-blue-500";
       statusClass = "bg-blue-50 text-blue-700 border-blue-200/60 dark:bg-blue-950/40 dark:text-blue-400";
@@ -146,7 +181,6 @@ export const getCustomerBadges = (customer = {}) => {
     statusDotColor = "bg-purple-500";
     statusClass = "bg-purple-50 text-purple-700 border-purple-200/60 dark:bg-purple-950/40 dark:text-purple-400";
   } else {
-    // balance > 0 (Active khata)
     if (rawPrediction === 'delay') {
       statusLabel = "DELAY";
       statusDotColor = "bg-amber-500";
@@ -156,7 +190,6 @@ export const getCustomerBadges = (customer = {}) => {
       statusDotColor = "bg-rose-500";
       statusClass = "bg-rose-50 text-rose-700 border-rose-200/60 dark:bg-rose-950/40 dark:text-rose-400";
     } else {
-      // Customer taking khata with on-time repayment history
       statusLabel = "TRUSTED";
       statusDotColor = "bg-emerald-500";
       statusClass = "bg-emerald-50 text-emerald-700 border-emerald-200/60 dark:bg-emerald-950/40 dark:text-emerald-400";
@@ -166,9 +199,9 @@ export const getCustomerBadges = (customer = {}) => {
   return {
     balanceTypeLabel,
     balanceTypeClass,
+    leftBorder,
     statusLabel,
     statusDotColor,
-    statusClass,
-    leftBorder
+    statusClass
   };
 };

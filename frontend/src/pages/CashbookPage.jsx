@@ -6,6 +6,8 @@ import Modal from '../components/Common/Modal';
 import ConfirmDialog from '../components/Common/ConfirmDialog';
 import Loader from '../components/Common/Loader';
 import { useLanguage } from '../context/LanguageContext';
+import { useAuth } from '../hooks/useAuth';
+import { hasPermission } from '../utils/permissions';
 import { toast } from 'react-toastify';
 import {
   HiOutlineArrowDown,
@@ -18,6 +20,10 @@ import {
 
 const CashbookPage = () => {
   const { t } = useLanguage();
+  const { user } = useAuth();
+  const canAddTransaction = hasPermission(user, 'canAddTransaction');
+  const canDeleteTransaction = hasPermission(user, 'canDeleteTransaction');
+  const canViewAnalytics = hasPermission(user, 'canViewAnalytics');
   const [entries, setEntries] = useState(() => {
     const cached = getCachedData('/cashbook', { period: 'today' });
     return cached?.data || [];
@@ -357,6 +363,7 @@ const CashbookPage = () => {
       </div>
 
       {/* Analytics Dashboard Grid */}
+      {canViewAnalytics && (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
         {/* Weekly Spending (Bar Chart) */}
         <div className="bg-pure-white border border-soft-gray rounded-2xl p-5 shadow-sm">
@@ -454,6 +461,7 @@ const CashbookPage = () => {
           </div>
         </div>
       </div>
+      )}
 
       {/* Main Ledger Content */}
       <div className="bg-pure-white border border-soft-gray rounded-2xl p-6 shadow-sm mb-24">
@@ -591,13 +599,15 @@ const CashbookPage = () => {
 
                     <div className="flex items-center justify-between pt-1 text-[11px] text-slate-gray">
                       <span>{formattedDate}</span>
-                      <button
-                        className="p-1.5 text-red-give hover:bg-red-give/10 rounded-lg cursor-pointer flex items-center justify-center border-none bg-transparent transition-colors"
-                        onClick={() => handleOpenDelete(entry)}
-                        title={t('delete')}
-                      >
-                        <HiOutlineTrash size={15} />
-                      </button>
+                      {canDeleteTransaction && (
+                        <button
+                          className="p-1.5 text-red-give hover:bg-red-give/10 rounded-lg cursor-pointer flex items-center justify-center border-none bg-transparent transition-colors"
+                          onClick={() => handleOpenDelete(entry)}
+                          title={t('delete')}
+                        >
+                          <HiOutlineTrash size={15} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -660,13 +670,17 @@ const CashbookPage = () => {
                           {!isCashIn ? `-₹${entry.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
                         </td>
                         <td className="px-5 py-4 text-sm text-center align-middle">
-                          <button
-                            className="p-1.5 text-red-give hover:text-red-hover hover:bg-red-give/10 rounded-lg cursor-pointer flex items-center justify-center border-none bg-transparent transition-colors mx-auto"
-                            onClick={() => handleOpenDelete(entry)}
-                            title={t('delete')}
-                          >
-                            <HiOutlineTrash size={16} />
-                          </button>
+                          {canDeleteTransaction ? (
+                            <button
+                              className="p-1.5 text-red-give hover:text-red-hover hover:bg-red-give/10 rounded-lg cursor-pointer flex items-center justify-center border-none bg-transparent transition-colors mx-auto"
+                              onClick={() => handleOpenDelete(entry)}
+                              title={t('delete')}
+                            >
+                              <HiOutlineTrash size={16} />
+                            </button>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -695,6 +709,7 @@ const CashbookPage = () => {
       </div>
 
       {/* Floating Action Buttons */}
+      {canAddTransaction && (
       <div className="fixed bottom-20 lg:bottom-6 left-4 sm:left-auto sm:right-24 flex gap-2 sm:gap-3 z-30 shadow-xl p-1.5 sm:p-2 bg-pure-white/95 dark:bg-slate-900/95 backdrop-blur-md rounded-2xl border border-soft-gray dark:border-slate-800">
         <button
           className="inline-flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-5 py-2.5 sm:py-3 bg-green-get hover:bg-green-hover text-white rounded-xl text-xs sm:text-sm font-bold border-none cursor-pointer transition-all shadow-md active:scale-95"
@@ -709,6 +724,7 @@ const CashbookPage = () => {
           <HiOutlineArrowUp size={16} /> {t('addCashOut')}
         </button>
       </div>
+      )}
 
       {/* Add Cash In / Cash Out Modal */}
       <Modal

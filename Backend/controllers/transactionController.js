@@ -2,6 +2,7 @@ const Transaction = require('../models/Transaction');
 const Customer = require('../models/Customer');
 const CustomerHistory = require('../models/CustomerHistory');
 const { updateRiskLevel } = require('../services/riskService');
+const { applyLoyaltyRewardForPayment } = require('../services/loyaltyService');
 const socketService = require('../services/socketService');
 const BlockchainService = require('../services/blockchainService');
 const cache = require('../utils/cache');
@@ -14,13 +15,13 @@ const getTransactions = async (req, res, next) => {
     const queryLimit = parseInt(limit) || 100;
 
     // Check Cache (15s TTL)
-    const cacheKey = `txns_${req.user._id}_${type || ''}_${customer || ''}_${status || ''}_${startDate || ''}_${endDate || ''}_${queryLimit}`;
+    const cacheKey = `txns_${req.shopOwnerId || req.user._id}_${type || ''}_${customer || ''}_${status || ''}_${startDate || ''}_${endDate || ''}_${queryLimit}`;
     const cachedData = cache.get(cacheKey);
     if (cachedData) {
       return res.status(200).json(cachedData);
     }
 
-    let query = { owner: req.user._id };
+    let query = { owner: (req.shopOwnerId || req.user._id) };
 
     if (type && ['credit', 'debit'].includes(type)) {
       query.type = type;
@@ -77,7 +78,7 @@ const createTransaction = async (req, res, next) => {
     // Verify customer belongs to this owner
     const customer = await Customer.findOne({
       _id: customerId,
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
     });
 
     if (!customer) {
@@ -90,7 +91,7 @@ const createTransaction = async (req, res, next) => {
     // Create transaction
     const transaction = await Transaction.create({
       customer: customerId,
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
       type,
       amount: parseFloat(amount),
       description,
@@ -101,33 +102,34 @@ const createTransaction = async (req, res, next) => {
     });
 
     // Create block in private blockchain for tamper-evident ledger (runs in background)
-    BlockchainService.createBlock(req.user._id, transaction._id, customerId, transaction.amount, transaction.type)
+    BlockchainService.createBlock((req.shopOwnerId || req.user._id), transaction._id, customerId, transaction.amount, transaction.type)
       .catch(err => console.error('Background blockchain block creation failed in createTransaction:', err));
 
     // Invalidate stats, txns, and customers cache
-    cache.invalidatePrefix(`stats_${req.user._id}`);
-    cache.invalidatePrefix(`txns_${req.user._id}`);
-    cache.invalidatePrefix(`customers_${req.user._id}`);
+    cache.invalidatePrefix(`stats_${req.shopOwnerId || req.user._id}`);
+    cache.invalidatePrefix(`txns_${req.shopOwnerId || req.user._id}`);
+    cache.invalidatePrefix(`customers_${req.shopOwnerId || req.user._id}`);
 
-    // Update customer balance
+    // Update customer balance & loyalty rewards
     if (type === 'credit') {
       customer.balance += parseFloat(amount);
     } else if (type === 'debit') {
+      applyLoyaltyRewardForPayment(customer, parseFloat(amount));
       customer.balance -= parseFloat(amount);
       customer.lastPaymentDate = new Date();
     }
     customer.totalTransactions = (customer.totalTransactions || 0) + 1;
     await customer.save();
 
-    // Trigger immediate automated transaction notification (Bill or Payment Confirmation) via AI Bot
-    if (customer.email) {
-      const { sendTransactionEmail } = require('../services/transactionMailService');
-      sendTransactionEmail(transaction._id).catch(err => console.error('Error sending transaction email:', err));
-    }
+    // Trigger immediate automated Khata AI notifications (Email + PDF + SMS)
+    const { sendAutomatedBillNotifications } = require('../services/transactionMailService');
+    sendAutomatedBillNotifications(transaction._id).catch((err) =>
+      console.error('Error sending automated bill notifications:', err)
+    );
 
     // Log to permanent customer history
     await CustomerHistory.create({
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
       customerId: customerId,
       customerName: customer.name,
       customerPhone: customer.phone,
@@ -162,16 +164,16 @@ const createTransaction = async (req, res, next) => {
 // @route   PUT /api/transactions/:id/settle
 const settleTransaction = async (req, res, next) => {
   try {
-    if (req.user.role === 'Employee') {
+    if (req.user.shopOwner && !req.user.permissions?.canEditLedger) {
       return res.status(403).json({
         success: false,
-        message: 'Access Denied: Employees are not authorized to modify ledger records.',
+        message: 'Access Denied: Your Family/Staff role cannot edit or settle ledger records.',
       });
     }
 
     const transaction = await Transaction.findOne({
       _id: req.params.id,
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
     });
 
     if (!transaction) {
@@ -192,16 +194,17 @@ const settleTransaction = async (req, res, next) => {
     await transaction.save();
 
     // Create a new block representing the updated settled state (runs in background)
-    BlockchainService.createBlock(req.user._id, transaction._id, transaction.customer, transaction.amount, 'SETTLE')
+    BlockchainService.createBlock((req.shopOwnerId || req.user._id), transaction._id, transaction.customer, transaction.amount, 'SETTLE')
       .catch(err => console.error('Background blockchain block creation failed in settleTransaction:', err));
 
     // Invalidate stats cache
-    cache.invalidatePrefix(`stats_${req.user._id}`);
+    cache.invalidatePrefix(`stats_${req.shopOwnerId || req.user._id}`);
 
     // Adjust the customer's balance
-    const customer = await Customer.findOne({ _id: transaction.customer, owner: req.user._id });
+    const customer = await Customer.findOne({ _id: transaction.customer, owner: (req.shopOwnerId || req.user._id) });
     if (customer) {
       if (transaction.type === 'credit') {
+        applyLoyaltyRewardForPayment(customer, transaction.amount);
         customer.balance -= transaction.amount;
         customer.lastPaymentDate = new Date();
       } else if (transaction.type === 'debit') {
@@ -217,7 +220,7 @@ const settleTransaction = async (req, res, next) => {
 
       // Log to permanent customer history
       await CustomerHistory.create({
-        owner: req.user._id,
+        owner: (req.shopOwnerId || req.user._id),
         customerId: customer._id,
         customerName: customer.name,
         customerPhone: customer.phone,
@@ -234,9 +237,9 @@ const settleTransaction = async (req, res, next) => {
     }
 
     // Invalidate stats, txns, and customers cache
-    cache.invalidatePrefix(`stats_${req.user._id}`);
-    cache.invalidatePrefix(`txns_${req.user._id}`);
-    cache.invalidatePrefix(`customers_${req.user._id}`);
+    cache.invalidatePrefix(`stats_${req.shopOwnerId || req.user._id}`);
+    cache.invalidatePrefix(`txns_${req.shopOwnerId || req.user._id}`);
+    cache.invalidatePrefix(`customers_${req.shopOwnerId || req.user._id}`);
 
     socketService.emitRefresh('transactions');
 
@@ -255,16 +258,16 @@ const settleTransaction = async (req, res, next) => {
 // @route   DELETE /api/transactions/:id
 const deleteTransaction = async (req, res, next) => {
   try {
-    if (req.user.role === 'Employee') {
+    if (req.user.shopOwner && !req.user.permissions?.canDeleteTransaction) {
       return res.status(403).json({
         success: false,
-        message: 'Access Denied: Employees are not authorized to modify ledger records.',
+        message: 'Access Denied: Your Family/Staff role is not authorized to delete ledger records.',
       });
     }
 
     const transaction = await Transaction.findOne({
       _id: req.params.id,
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
     });
 
     if (!transaction) {
@@ -287,7 +290,7 @@ const deleteTransaction = async (req, res, next) => {
 
       // Log to permanent customer history
       await CustomerHistory.create({
-        owner: req.user._id,
+        owner: (req.shopOwnerId || req.user._id),
         customerId: customer._id,
         customerName: customer.name,
         customerPhone: customer.phone,
@@ -308,13 +311,13 @@ const deleteTransaction = async (req, res, next) => {
     await transaction.save();
 
     // Create a new block representing the cancelled state (runs in background)
-    BlockchainService.createBlock(req.user._id, transaction._id, transaction.customer, transaction.amount, 'CANCEL')
+    BlockchainService.createBlock((req.shopOwnerId || req.user._id), transaction._id, transaction.customer, transaction.amount, 'CANCEL')
       .catch(err => console.error('Background blockchain block creation failed in deleteTransaction:', err));
 
     // Invalidate stats, txns, and customers cache
-    cache.invalidatePrefix(`stats_${req.user._id}`);
-    cache.invalidatePrefix(`txns_${req.user._id}`);
-    cache.invalidatePrefix(`customers_${req.user._id}`);
+    cache.invalidatePrefix(`stats_${req.shopOwnerId || req.user._id}`);
+    cache.invalidatePrefix(`txns_${req.shopOwnerId || req.user._id}`);
+    cache.invalidatePrefix(`customers_${req.shopOwnerId || req.user._id}`);
 
     socketService.emitRefresh('transactions');
 
@@ -332,17 +335,17 @@ const deleteTransaction = async (req, res, next) => {
 // @route   PUT /api/transactions/:id
 const updateTransaction = async (req, res, next) => {
   try {
-    if (req.user.role === 'Employee') {
+    if (req.user.shopOwner && !req.user.permissions?.canEditLedger) {
       return res.status(403).json({
         success: false,
-        message: 'Access Denied: Employees are not authorized to modify ledger records.',
+        message: 'Access Denied: Your Family/Staff role is not authorized to edit ledger records.',
       });
     }
 
     const { amount, description, date, paymentStatus, paymentMode, billImageUrl } = req.body;
     const transaction = await Transaction.findOne({
       _id: req.params.id,
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
     });
 
     if (!transaction) {
@@ -365,7 +368,7 @@ const updateTransaction = async (req, res, next) => {
     const newStatus = paymentStatus || transaction.paymentStatus;
 
     // Adjust the customer's balance
-    const customer = await Customer.findOne({ _id: transaction.customer, owner: req.user._id });
+    const customer = await Customer.findOne({ _id: transaction.customer, owner: (req.shopOwnerId || req.user._id) });
     if (customer) {
       // 1. Reverse the effect of the old transaction
       if (transaction.type === 'credit') {
@@ -404,11 +407,11 @@ const updateTransaction = async (req, res, next) => {
     await transaction.save();
 
     // Create a new block representing the updated state (runs in background)
-    BlockchainService.createBlock(req.user._id, transaction._id, transaction.customer, transaction.amount, 'UPDATE')
+    BlockchainService.createBlock((req.shopOwnerId || req.user._id), transaction._id, transaction.customer, transaction.amount, 'UPDATE')
       .catch(err => console.error('Background blockchain block creation failed in updateTransaction:', err));
 
     // Invalidate stats cache
-    cache.invalidatePrefix(`stats_${req.user._id}`);
+    cache.invalidatePrefix(`stats_${req.shopOwnerId || req.user._id}`);
 
     // Trigger immediate automated transaction notification (Bill or Payment Receipt) via AI Bot
     if (customer && customer.email) {
@@ -419,7 +422,7 @@ const updateTransaction = async (req, res, next) => {
     if (customer) {
       // Log to permanent customer history
       await CustomerHistory.create({
-        owner: req.user._id,
+        owner: (req.shopOwnerId || req.user._id),
         customerId: customer._id,
         customerName: customer.name,
         customerPhone: customer.phone,
@@ -449,7 +452,7 @@ const updateTransaction = async (req, res, next) => {
 // @route   GET /api/transactions/stats
 const getStats = async (req, res, next) => {
   try {
-    const ownerId = req.user._id;
+    const ownerId = req.shopOwnerId || req.user._id;
     const cacheKey = `stats_${ownerId}`;
 
     // Check Cache
@@ -546,16 +549,16 @@ const getStats = async (req, res, next) => {
 // @route   PUT /api/transactions/:id/approve
 const approveTransaction = async (req, res, next) => {
   try {
-    if (req.user.role === 'Employee') {
+    if (req.user.shopOwner && !req.user.permissions?.canEditLedger) {
       return res.status(403).json({
         success: false,
-        message: 'Access Denied: Employees are not authorized to modify ledger records.',
+        message: 'Access Denied: Your Family/Staff role is not authorized to approve ledger records.',
       });
     }
 
     const transaction = await Transaction.findOne({
       _id: req.params.id,
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
     });
 
     if (!transaction) {
@@ -576,15 +579,16 @@ const approveTransaction = async (req, res, next) => {
     await transaction.save();
 
     // Create a new block representing the approved state (runs in background)
-    BlockchainService.createBlock(req.user._id, transaction._id, transaction.customer, transaction.amount, 'APPROVE')
+    BlockchainService.createBlock((req.shopOwnerId || req.user._id), transaction._id, transaction.customer, transaction.amount, 'APPROVE')
       .catch(err => console.error('Background blockchain block creation failed in approveTransaction:', err));
 
     // Invalidate stats cache
-    cache.invalidatePrefix(`stats_${req.user._id}`);
+    cache.invalidatePrefix(`stats_${req.shopOwnerId || req.user._id}`);
 
-    const customer = await Customer.findOne({ _id: transaction.customer, owner: req.user._id });
+    const customer = await Customer.findOne({ _id: transaction.customer, owner: (req.shopOwnerId || req.user._id) });
     if (customer) {
       if (transaction.type === 'debit') {
+        applyLoyaltyRewardForPayment(customer, transaction.amount);
         customer.balance = Math.max(0, customer.balance - transaction.amount);
         customer.lastPaymentDate = new Date();
       } else if (transaction.type === 'credit') {
@@ -600,7 +604,7 @@ const approveTransaction = async (req, res, next) => {
 
       // Log to permanent customer history
       await CustomerHistory.create({
-        owner: req.user._id,
+        owner: (req.shopOwnerId || req.user._id),
         customerId: customer._id,
         customerName: customer.name,
         customerPhone: customer.phone,
@@ -633,16 +637,16 @@ const approveTransaction = async (req, res, next) => {
 // @route   PUT /api/transactions/:id/decline
 const declineTransaction = async (req, res, next) => {
   try {
-    if (req.user.role === 'Employee') {
+    if (req.user.shopOwner && !req.user.permissions?.canEditLedger) {
       return res.status(403).json({
         success: false,
-        message: 'Access Denied: Employees are not authorized to modify ledger records.',
+        message: 'Access Denied: Your Family/Staff role is not authorized to decline ledger records.',
       });
     }
 
     const transaction = await Transaction.findOne({
       _id: req.params.id,
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
     });
 
     if (!transaction) {
@@ -663,18 +667,18 @@ const declineTransaction = async (req, res, next) => {
     await transaction.save();
 
     // Create a new block representing the declined state (runs in background)
-    BlockchainService.createBlock(req.user._id, transaction._id, transaction.customer, transaction.amount, 'DECLINE')
+    BlockchainService.createBlock((req.shopOwnerId || req.user._id), transaction._id, transaction.customer, transaction.amount, 'DECLINE')
       .catch(err => console.error('Background blockchain block creation failed in declineTransaction:', err));
 
     // Invalidate stats cache
-    cache.invalidatePrefix(`stats_${req.user._id}`);
+    cache.invalidatePrefix(`stats_${req.shopOwnerId || req.user._id}`);
 
-    const customer = await Customer.findOne({ _id: transaction.customer, owner: req.user._id });
+    const customer = await Customer.findOne({ _id: transaction.customer, owner: (req.shopOwnerId || req.user._id) });
     if (customer) {
       // Log to permanent customer history
       const CustomerHistory = require('../models/CustomerHistory');
       await CustomerHistory.create({
-        owner: req.user._id,
+        owner: (req.shopOwnerId || req.user._id),
         customerId: customer._id,
         customerName: customer.name,
         customerPhone: customer.phone,

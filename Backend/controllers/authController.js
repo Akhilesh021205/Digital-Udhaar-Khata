@@ -131,6 +131,25 @@ const login = async (req, res, next) => {
       });
     }
 
+    // Require email invite verification AND primary owner approval before a family/staff member can sign in
+    if (user.shopOwner && user.inviteStatus === 'pending_verification') {
+      return res.status(403).json({
+        success: false,
+        requireInviteVerification: true,
+        email: user.email,
+        message: 'Account not verified yet. Please click the verification link in your invitation email and enter the shop owner’s acceptance code.',
+      });
+    }
+
+    if (user.shopOwner && user.inviteStatus === 'pending_owner_approval') {
+      return res.status(403).json({
+        success: false,
+        pendingOwnerApproval: true,
+        email: user.email,
+        message: 'Verification complete! Waiting for the Primary Shop Owner to accept and approve your join request.',
+      });
+    }
+
     // Check if device is blocked
     const ua = req.headers['user-agent'] || '';
     const { deviceName, browser } = parseUserAgent(ua);
@@ -166,17 +185,28 @@ const login = async (req, res, next) => {
 
     const token = generateToken(user._id, user.tokenVersion || 0);
 
+    let storeName = user.storeName;
+    if (user.shopOwner) {
+      const ownerDoc = await User.findById(user.shopOwner).select('storeName');
+      if (ownerDoc?.storeName) storeName = ownerDoc.storeName;
+    }
+
     res.status(200).json({
       success: true,
       data: {
         _id: user._id,
         name: user.name,
         email: user.email,
-        storeName: user.storeName,
+        storeName,
         phone: user.phone,
         upiId: user.upiId || '',
         language: user.language || 'en',
         avatar: user.avatar || '',
+        profileId: user.profileId || '',
+        role: user.role,
+        shopOwner: user.shopOwner || null,
+        familyRoleLabel: user.familyRoleLabel || '',
+        permissions: user.permissions || null,
         hasPin: user.hasPin || false,
         isBiometricEnabled: user.isBiometricEnabled || false,
         biometricCredentialId: user.biometricCredentialId || '',
@@ -192,9 +222,14 @@ const login = async (req, res, next) => {
 // @route   GET /api/auth/me
 const getMe = async (req, res, next) => {
   try {
+    const userObj = req.user.toObject ? req.user.toObject() : { ...req.user };
+    if (userObj.shopOwner) {
+      const ownerDoc = await User.findById(userObj.shopOwner).select('storeName');
+      if (ownerDoc?.storeName) userObj.storeName = ownerDoc.storeName;
+    }
     res.status(200).json({
       success: true,
-      data: req.user,
+      data: userObj,
     });
   } catch (error) {
     next(error);
@@ -205,16 +240,42 @@ const getMe = async (req, res, next) => {
 // @route   PUT /api/auth/me
 const updateProfile = async (req, res, next) => {
   try {
-    const { name, storeName, phone, upiId, language, avatar } = req.body;
+    const { name, storeName, phone, upiId, language, avatar, profileId } = req.body;
+    const isFamilyMember = Boolean(req.user.shopOwner);
+
+    // Family / staff members can ONLY edit name, phone, avatar (profile picture), and profileId
+    const updates = isFamilyMember
+      ? {
+          ...(name !== undefined ? { name } : {}),
+          ...(phone !== undefined ? { phone } : {}),
+          ...(avatar !== undefined ? { avatar } : {}),
+          ...(profileId !== undefined ? { profileId } : {}),
+        }
+      : {
+          ...(name !== undefined ? { name } : {}),
+          ...(storeName !== undefined ? { storeName } : {}),
+          ...(phone !== undefined ? { phone } : {}),
+          ...(upiId !== undefined ? { upiId } : {}),
+          ...(language !== undefined ? { language } : {}),
+          ...(avatar !== undefined ? { avatar } : {}),
+          ...(profileId !== undefined ? { profileId } : {}),
+        };
+
     const user = await User.findByIdAndUpdate(
       req.user._id,
-      { name, storeName, phone, upiId, language, avatar },
+      updates,
       { new: true, runValidators: true }
     );
 
+    const userObj = user.toObject ? user.toObject() : { ...user };
+    if (userObj.shopOwner) {
+      const ownerDoc = await User.findById(userObj.shopOwner).select('storeName');
+      if (ownerDoc?.storeName) userObj.storeName = ownerDoc.storeName;
+    }
+
     res.status(200).json({
       success: true,
-      data: user,
+      data: userObj,
     });
   } catch (error) {
     next(error);
@@ -431,11 +492,31 @@ const verifyBiometric = async (req, res, next) => {
   }
 };
 
-// @desc    Forgot Password - Request reset link
+const generateResetCode = () => {
+  // Use only uppercase letters with distinct shapes from lowercase (no C,I,J,K,L,O,P,S,U,V,W,X,Z) and clear digits (no 0,1)
+  const letters = 'ABDEFGHMNQRT';
+  const digits = '23456789';
+  const all = letters + digits;
+  const chars = [
+    letters[crypto.randomInt(0, letters.length)],
+    digits[crypto.randomInt(0, digits.length)],
+    letters[crypto.randomInt(0, letters.length)],
+    digits[crypto.randomInt(0, digits.length)],
+    all[crypto.randomInt(0, all.length)],
+    all[crypto.randomInt(0, all.length)],
+  ];
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+};
+
+// @desc    Forgot Password - Generate unique reset verification code
 // @route   POST /api/auth/forgot-password
 const forgotPassword = async (req, res, next) => {
   try {
-    const { email } = req.body;
+    const email = req.body.email?.trim().toLowerCase();
 
     if (!email) {
       return res.status(400).json({ success: false, message: 'Please provide an email address' });
@@ -446,13 +527,13 @@ const forgotPassword = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'No account found with this email' });
     }
 
-    // Generate reset token
-    const resetToken = crypto.randomBytes(20).toString('hex');
+    // Generate a fresh unique 6-character alphanumeric verification code every time
+    const resetCode = generateResetCode();
 
-    // Hash token and set to resetPasswordToken field
+    // Hash code and set to resetPasswordToken field
     user.resetPasswordToken = crypto
       .createHash('sha256')
-      .update(resetToken)
+      .update(resetCode)
       .digest('hex');
 
     // Set expire (10 minutes)
@@ -460,72 +541,78 @@ const forgotPassword = async (req, res, next) => {
 
     await user.save();
 
-    // Determine frontend URL dynamically from request origin header so emails always contain the active working domain
-    let frontendUrl = getFrontendUrl();
-    const resetUrl = `${frontendUrl}/reset-password/${resetToken}`;
-
     // HTML Message
     const htmlMessage = `
       <!DOCTYPE html>
       <html>
       <head>
-        <style>
-          body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; color: #1e293b; padding: 20px; margin: 0; }
-          .container { background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 32px; max-width: 500px; margin: 40px auto; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); }
-          .logo-container { text-align: center; margin-bottom: 24px; }
-          .logo { display: inline-block; background-color: #ea580c; color: #ffffff !important; font-size: 20px; font-weight: bold; padding: 10px 16px; border-radius: 8px; text-decoration: none; }
-          .title { font-size: 22px; font-weight: bold; color: #0f172a; text-align: center; margin-bottom: 16px; }
-          .text { font-size: 15px; color: #475569; line-height: 1.6; margin-bottom: 24px; }
-          .btn-container { text-align: center; margin-bottom: 24px; }
-          .btn { display: inline-block; background-color: #ea580c; color: #ffffff !important; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-weight: 600; font-size: 15px; box-shadow: 0 4px 6px -1px rgba(234, 88, 12, 0.2); }
-          .link-text { font-size: 13px; color: #64748b; word-break: break-all; margin-top: 24px; border-top: 1px solid #e2e8f0; padding-top: 16px; }
-          .footer { font-size: 12px; color: #94a3b8; text-align: center; margin-top: 32px; }
-        </style>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
       </head>
-      <body>
-        <div class="container">
-          <div class="logo-container">
-            <span class="logo">Digital Udhaar</span>
+      <body style="margin: 0; padding: 24px 16px; background-color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #374151;">
+        <div style="max-width: 450px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 32px 24px; text-align: center;">
+          <p style="margin: 0 0 16px 0; font-size: 14px; font-weight: 700; color: #ea580c; letter-spacing: 0.02em;">
+            Digital Udhaar
+          </p>
+          <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 700; color: #1f2937;">
+            Reset Your Password
+          </h1>
+          <p style="margin: 0 0 8px 0; font-size: 15px; font-weight: 600; color: #1f2937;">
+            Hello, ${user.name}!
+          </p>
+          <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.5; color: #4b5563;">
+            We received a request to reset your password. Use the code below to continue.
+          </p>
+          <div style="margin: 0 auto 20px auto; display: inline-block; padding: 12px 24px; border: 1px solid #fed7aa; background-color: #fff7ed; border-radius: 8px;">
+            <span style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 28px; font-weight: 800; letter-spacing: 6px; color: #ea580c; font-variant-numeric: tabular-nums;">
+              ${resetCode}
+            </span>
           </div>
-          <h1 class="title">Reset Your Password</h1>
-          <p class="text">Hello ${user.name},</p>
-          <p class="text">You requested a password reset for your Digital Udhaar account. Click the button below to choose a new password:</p>
-          <div class="btn-container">
-            <a href="${resetUrl}" class="btn" target="_blank">Reset Password</a>
-          </div>
-          <p class="text">This link is valid for 10 minutes. If you did not request this password reset, please ignore this email and your password will remain unchanged.</p>
+          <p style="margin: 0 0 6px 0; font-size: 13px; color: #4b5563;">
+            This code expires in 10 minutes.
+          </p>
+          <p style="margin: 0 0 24px 0; font-size: 13px; font-weight: 600; color: #374151;">
+            Never share this code with anyone.
+          </p>
+          <hr style="border: 0; border-top: 1px solid #f3f4f6; margin: 0 0 16px 0;" />
+          <p style="margin: 0 0 8px 0; font-size: 12px; color: #6b7280;">
+            Didn't request a password reset? Ignore this email.
+          </p>
+          <p style="margin: 0; font-size: 12px; color: #9ca3af;">
+            &copy; 2026 Digital Udhaar.
+          </p>
         </div>
-        <div class="footer">Digital Udhaar &copy; 2026. All rights reserved.</div>
       </body>
       </html>
     `;
 
     // Text Message
-    const textMessage = `
-Hello ${user.name},
+    const textMessage = `Digital Udhaar
+Reset Your Password
 
-You requested a password reset for your Digital Udhaar account.
-Please visit the following link to reset your password (valid for 10 minutes):
+Hello, ${user.name}!
 
-${resetUrl}
+We received a request to reset your password. Use the code below to continue.
 
-If you did not request this password reset, please ignore this email.
+${resetCode}
 
-Digital Udhaar Team
-    `;
+This code expires in 10 minutes.
+Never share this code with anyone.
+
+Didn't request a password reset? Ignore this email.
+© 2026 Digital Udhaar.`;
 
     try {
-      const result = await sendEmail({
+      await sendEmail({
         to: user.email,
-        subject: 'Password Reset Request - Digital Udhaar',
+        subject: `Password Reset Code (${resetCode}) - Digital Udhaar`,
         text: textMessage,
         html: htmlMessage,
       });
 
       res.status(200).json({
         success: true,
-        message: 'Password reset link sent to your email address',
-        resetUrl: process.env.NODE_ENV !== 'production' ? resetUrl : undefined
+        message: 'A unique password reset code has been sent to your email address.'
       });
     } catch (err) {
       user.resetPasswordToken = '';
@@ -542,34 +629,93 @@ Digital Udhaar Team
   }
 };
 
-// @desc    Reset Password
-// @route   POST /api/auth/reset-password/:token
-const resetPassword = async (req, res, next) => {
+// @desc    Verify Password Reset Code (Step 1 before entering new password)
+// @route   POST /api/auth/verify-reset-code
+const verifyResetCode = async (req, res, next) => {
   try {
-    const { password } = req.body;
-    if (!password) {
-      return res.status(400).json({ success: false, message: 'Please provide a new password' });
+    const email = (req.body.email || '').trim().toLowerCase();
+    const code = (req.body.code || '').trim().toUpperCase();
+
+    if (!email) {
+      return res.status(400).json({ success: false, message: 'Please provide your email address' });
+    }
+    if (!code) {
+      return res.status(400).json({ success: false, message: 'Please provide the verification code' });
     }
 
-    // Get hashed token
-    const resetPasswordToken = crypto
+    const hashedCode = crypto
       .createHash('sha256')
-      .update(req.params.token)
+      .update(code)
       .digest('hex');
 
     const user = await User.findOne({
-      resetPasswordToken,
+      email,
+      resetPasswordToken: hashedCode,
       resetPasswordExpire: { $gt: Date.now() },
     });
 
     if (!user) {
-      return res.status(400).json({ success: false, message: 'Invalid or expired reset token' });
+      return res.status(400).json({ success: false, message: 'Invalid or expired verification code' });
+    }
+
+    // Issue a single-use verified token so the user can proceed to set their new password
+    const verifiedToken = crypto.randomBytes(24).toString('hex');
+    user.resetPasswordToken = crypto
+      .createHash('sha256')
+      .update(verifiedToken)
+      .digest('hex');
+    user.resetPasswordExpire = Date.now() + 10 * 60 * 1000;
+    await user.save();
+
+    res.status(200).json({
+      success: true,
+      verifiedToken,
+      message: 'Verification code matched! Please enter your new password.',
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Reset Password
+// @route   POST /api/auth/reset-password and POST /api/auth/reset-password/:token
+const resetPassword = async (req, res, next) => {
+  try {
+    const { password, email, code } = req.body;
+    const rawCode = code ? code.trim().toUpperCase() : (req.params.token || '').trim();
+
+    if (!password) {
+      return res.status(400).json({ success: false, message: 'Please provide a new password' });
+    }
+    if (!rawCode) {
+      return res.status(400).json({ success: false, message: 'Please provide the verification code or token' });
+    }
+
+    // Get hashed token/code
+    const resetPasswordToken = crypto
+      .createHash('sha256')
+      .update(rawCode)
+      .digest('hex');
+
+    const query = {
+      resetPasswordToken,
+      resetPasswordExpire: { $gt: Date.now() },
+    };
+    if (email) {
+      query.email = email.trim().toLowerCase();
+    }
+
+    const user = await User.findOne(query);
+
+    if (!user) {
+      return res.status(400).json({ success: false, message: 'Invalid or expired verification code' });
     }
 
     // Set new password (pre-save hook hashes it)
     user.password = password;
     user.resetPasswordToken = '';
     user.resetPasswordExpire = undefined;
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
 
     await user.save();
 
@@ -945,6 +1091,134 @@ const blockLoginActivity = async (req, res, next) => {
   }
 };
 
+// @desc    Get Shop Payment & Notification Preferences (Primary Owner Only)
+// @route   GET /api/auth/integrations-config
+const getIntegrationsConfig = async (req, res, next) => {
+  try {
+    const owner = await User.findById(req.user._id).select('paymentGatewayConfig smsConfig');
+    if (!owner) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const pg = owner.paymentGatewayConfig || {};
+    const sms = owner.smsConfig || {};
+    const hasBankTransfer = Boolean(pg.bankAccountNumber && pg.bankIfsc);
+    const hasUpi = Boolean(owner.upiId && owner.upiId.trim());
+
+    res.status(200).json({
+      success: true,
+      data: {
+        upiId: owner.upiId || '',
+        paymentGatewayConfig: {
+          preferredGateway: pg.preferredGateway === 'bank_transfer' ? 'bank_transfer' : 'direct_upi',
+          enableUpi: pg.enableUpi !== false,
+          enableBankTransfer: Boolean(pg.enableBankTransfer),
+          bankAccountName: pg.bankAccountName || '',
+          bankAccountNumber: pg.bankAccountNumber || '',
+          bankIfsc: pg.bankIfsc || '',
+          bankName: pg.bankName || '',
+          gatewayConnected: hasUpi || hasBankTransfer,
+        },
+        smsConfig: {
+          enabled: sms.enabled !== false,
+          autoSendOnPayment: sms.autoSendOnPayment !== false,
+          autoSendOnCredit: sms.autoSendOnCredit !== false,
+          smsMode: 'device_sms',
+          smsConnected: true,
+        },
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Update Shop Payment & Notification Preferences (Primary Owner Only)
+// @route   PUT /api/auth/integrations-config
+const updateIntegrationsConfig = async (req, res, next) => {
+  try {
+    const owner = await User.findById(req.user._id);
+    if (!owner) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const { paymentGatewayConfig, smsConfig } = req.body || {};
+
+    if (paymentGatewayConfig && typeof paymentGatewayConfig === 'object') {
+      const currPg = owner.paymentGatewayConfig || {};
+      owner.paymentGatewayConfig = {
+        preferredGateway: ['direct_upi', 'bank_transfer'].includes(paymentGatewayConfig.preferredGateway)
+          ? paymentGatewayConfig.preferredGateway
+          : (currPg.preferredGateway || 'direct_upi'),
+        enableUpi: paymentGatewayConfig.enableUpi !== undefined ? Boolean(paymentGatewayConfig.enableUpi) : (currPg.enableUpi !== false),
+        enableBankTransfer: paymentGatewayConfig.enableBankTransfer !== undefined ? Boolean(paymentGatewayConfig.enableBankTransfer) : Boolean(currPg.enableBankTransfer),
+        enableCards: false,
+        enableNetbanking: false,
+        bankAccountName: paymentGatewayConfig.bankAccountName !== undefined ? String(paymentGatewayConfig.bankAccountName).trim() : (currPg.bankAccountName || ''),
+        bankAccountNumber: paymentGatewayConfig.bankAccountNumber !== undefined ? String(paymentGatewayConfig.bankAccountNumber).trim() : (currPg.bankAccountNumber || ''),
+        bankIfsc: paymentGatewayConfig.bankIfsc !== undefined ? String(paymentGatewayConfig.bankIfsc).trim().toUpperCase() : (currPg.bankIfsc || ''),
+        bankName: paymentGatewayConfig.bankName !== undefined ? String(paymentGatewayConfig.bankName).trim() : (currPg.bankName || ''),
+      };
+    }
+
+    if (typeof req.body?.upiId === 'string') {
+      owner.upiId = req.body.upiId.trim();
+    }
+
+    if (smsConfig && typeof smsConfig === 'object') {
+      const currSms = owner.smsConfig || {};
+      owner.smsConfig = {
+        enabled: smsConfig.enabled !== undefined ? Boolean(smsConfig.enabled) : (currSms.enabled !== false),
+        autoSendOnPayment: smsConfig.autoSendOnPayment !== undefined ? Boolean(smsConfig.autoSendOnPayment) : (currSms.autoSendOnPayment !== false),
+        autoSendOnCredit: smsConfig.autoSendOnCredit !== undefined ? Boolean(smsConfig.autoSendOnCredit) : (currSms.autoSendOnCredit !== false),
+      };
+    }
+
+    await owner.save();
+
+    res.status(200).json({
+      success: true,
+      message: 'Payment & SMS preferences updated!',
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Send Test SMS using configured SMS provider (Primary Owner Only)
+// @route   POST /api/auth/sms-test
+const testSmsConfig = async (req, res, next) => {
+  try {
+    const targetPhone = (req.body?.phone || req.user.phone || '').trim();
+    if (!targetPhone) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide a phone number to send the test SMS.',
+      });
+    }
+
+    const { sendOwnerSMS } = require('../services/smsService');
+    const storeName = req.user.storeName || 'AI Digital Khata';
+    const result = await sendOwnerSMS({
+      ownerId: req.user._id,
+      to: targetPhone,
+      message: `${storeName} (Khata AI): Test SMS verified! Automated payment & Udhaar SMS bills are ready.`,
+      allowUnconfigured: false,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: `Test SMS sent successfully via ${result.provider?.toUpperCase() || 'SMS Gateway'} to ${targetPhone}!`,
+      data: result,
+    });
+  } catch (error) {
+    res.status(400).json({
+      success: false,
+      message: error.message || 'Failed to send test SMS.',
+    });
+  }
+};
+
 module.exports = { 
   register, 
   login, 
@@ -958,9 +1232,13 @@ module.exports = {
   verifyEmailOtp,
   verifyBiometric,
   forgotPassword,
+  verifyResetCode,
   resetPassword,
   emergencyLock,
   getLoginActivities,
   removeLoginActivity,
-  blockLoginActivity
+  blockLoginActivity,
+  getIntegrationsConfig,
+  updateIntegrationsConfig,
+  testSmsConfig,
 };

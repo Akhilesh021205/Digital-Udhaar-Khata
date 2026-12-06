@@ -2,27 +2,29 @@ const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const Transaction = require('../models/Transaction');
 const Customer = require('../models/Customer');
+const User = require('../models/User');
 const CustomerHistory = require('../models/CustomerHistory');
 const BlockchainService = require('./blockchainService');
 const socketService = require('./socketService');
 const cache = require('../utils/cache');
 const { markTokenUsed } = require('./paymentTokenService');
+const { applyLoyaltyRewardForPayment } = require('./loyaltyService');
 
-const getRazorpayConfig = () => {
-  let keyId = (process.env.RAZORPAY_KEY_ID || '').trim().replace(/^["']|["']$/g, '');
-  let keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim().replace(/^["']|["']$/g, '');
+const getRazorpayConfig = async () => {
+  const keyId = (process.env.RAZORPAY_KEY_ID || '').trim().replace(/^["']|["']$/g, '');
+  const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim().replace(/^["']|["']$/g, '');
   return { keyId, keySecret };
 };
 
-const getRazorpayInstance = () => {
-  const { keyId, keySecret } = getRazorpayConfig();
+const getRazorpayInstance = async (ownerId = null) => {
+  const { keyId, keySecret } = await getRazorpayConfig(ownerId);
   if (!keyId || !keySecret) {
     throw new Error('Razorpay API keys (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are missing.');
   }
-  return new Razorpay({
-    key_id: keyId,
-    key_secret: keySecret,
-  });
+  return {
+    instance: new Razorpay({ key_id: keyId, key_secret: keySecret }),
+    keyId,
+  };
 };
 
 /**
@@ -30,9 +32,10 @@ const getRazorpayInstance = () => {
  * @param {number} amountInRupees - Amount in INR (e.g. 500.50)
  * @param {string} customerId - Target Customer ID
  * @param {object} metadata - Additional notes
+ * @param {string|null} ownerId - Optional shop owner ID for custom merchant keys
  */
-const createRazorpayOrder = async (amountInRupees, customerId, metadata = {}) => {
-  const rzp = getRazorpayInstance();
+const createRazorpayOrder = async (amountInRupees, customerId, metadata = {}, ownerId = null) => {
+  const { instance: rzp, keyId } = await getRazorpayInstance(ownerId);
   const numAmount = parseFloat(amountInRupees);
   if (isNaN(numAmount) || numAmount <= 0) {
     throw new Error(`Invalid payment amount: ${amountInRupees}`);
@@ -57,15 +60,15 @@ const createRazorpayOrder = async (amountInRupees, customerId, metadata = {}) =>
     amount: order.amount, // in paise
     currency: order.currency,
     receipt: order.receipt,
-    keyId: process.env.RAZORPAY_KEY_ID,
+    keyId,
   };
 };
 
 /**
  * Verify Razorpay Payment Signature (HMAC-SHA256)
  */
-const verifyRazorpaySignature = (orderId, paymentId, signature) => {
-  const { keySecret } = getRazorpayConfig();
+const verifyRazorpaySignature = async (orderId, paymentId, signature, ownerId = null) => {
+  const { keySecret } = await getRazorpayConfig(ownerId);
   if (!keySecret || !orderId || !paymentId || !signature) {
     return false;
   }
@@ -89,11 +92,11 @@ const verifyRazorpaySignature = (orderId, paymentId, signature) => {
 /**
  * Fetch and verify payment record directly from Razorpay API
  */
-const fetchRazorpayPayment = async (paymentId) => {
+const fetchRazorpayPayment = async (paymentId, ownerId = null) => {
   if (!paymentId) {
     throw new Error('Payment ID is required to fetch Razorpay payment');
   }
-  const rzp = getRazorpayInstance();
+  const { instance: rzp } = await getRazorpayInstance(ownerId);
   return await rzp.payments.fetch(paymentId);
 };
 
@@ -132,6 +135,9 @@ const processVerifiedRazorpayPayment = async ({
   signature,
   amount,
   token,
+  paymentMethod = 'razorpay',
+  paymentGroup = 'upi/card/netbanking',
+  utr = '',
   source = 'Razorpay API',
 }) => {
   const formattedPaymentId = String(paymentId || `RZP_PAY_${Date.now()}`);
@@ -144,7 +150,7 @@ const processVerifiedRazorpayPayment = async ({
   if (queryConditions.length > 0) {
     const existingTx = await Transaction.findOne({
       $or: queryConditions,
-      paymentStatus: 'SETTLED',
+      paymentStatus: { $in: ['SETTLED', 'PAID', 'Paid'] },
     }).populate('customer', 'name phone balance owner');
 
     if (existingTx) {
@@ -179,7 +185,9 @@ const processVerifiedRazorpayPayment = async ({
   }
 
   const txTimestamp = new Date();
-  const desc = `Razorpay Online Payment (ID: ${formattedPaymentId})`;
+  const formattedUtr = String(utr || formattedPaymentId);
+  const methodLabel = String(paymentGroup || paymentMethod || 'online').toUpperCase();
+  const desc = `Razorpay ${methodLabel} Payment (ID: ${formattedPaymentId})${formattedUtr && formattedUtr !== formattedPaymentId ? ` (UTR: ${formattedUtr})` : ''}`;
 
   // 4. Create Debit Transaction Entry as SETTLED (handling concurrency race via unique indexes)
   let transaction;
@@ -192,12 +200,12 @@ const processVerifiedRazorpayPayment = async ({
       description: desc,
       date: txTimestamp,
       paymentStatus: 'SETTLED',
-      paymentMode: 'online',
+      paymentMode: paymentMethod === 'upi' ? 'upi' : 'online',
       razorpayOrderId: orderId || null,
       razorpayPaymentId: formattedPaymentId,
-      utr: formattedPaymentId,
-      paymentMethod: 'razorpay',
-      paymentGroup: 'card/upi/netbanking',
+      utr: formattedUtr,
+      paymentMethod: paymentMethod || 'razorpay',
+      paymentGroup: paymentGroup || 'upi/card/netbanking',
       paymentTimestamp: txTimestamp,
     });
   } catch (err) {
@@ -206,7 +214,7 @@ const processVerifiedRazorpayPayment = async ({
       console.log(`ℹ️ [${source}] Concurrent duplicate caught by database unique index for ${formattedPaymentId}`);
       const existingTx = await Transaction.findOne({
         $or: [{ razorpayPaymentId: formattedPaymentId }, { razorpayOrderId: orderId }],
-        paymentStatus: 'Paid',
+        paymentStatus: { $in: ['SETTLED', 'PAID', 'Paid'] },
       });
       if (existingTx) {
         const cust = await Customer.findById(existingTx.customer);
@@ -221,7 +229,8 @@ const processVerifiedRazorpayPayment = async ({
     throw err;
   }
 
-  // 5. Atomically Settle Customer Balance (prevent balance < 0 under concurrent payments)
+  // 5. Award Loyalty Rewards & Atomically Settle Customer Balance (prevent balance < 0 under concurrent payments)
+  applyLoyaltyRewardForPayment(customer, payAmount);
   const updatedCustomer = await Customer.findOneAndUpdate(
     {
       _id: customer._id,
@@ -229,7 +238,12 @@ const processVerifiedRazorpayPayment = async ({
     },
     {
       $inc: { balance: -payAmount, totalTransactions: 1 },
-      $set: { lastPaymentDate: txTimestamp },
+      $set: {
+        lastPaymentDate: txTimestamp,
+        loyaltyPoints: customer.loyaltyPoints,
+        onTimePaymentsCount: customer.onTimePaymentsCount,
+        loyaltyTier: customer.loyaltyTier,
+      },
     },
     { new: true }
   );
@@ -237,14 +251,13 @@ const processVerifiedRazorpayPayment = async ({
   if (updatedCustomer) {
     customer.balance = updatedCustomer.balance;
   } else {
-    // If balance was less than payAmount due to prior concurrent settlement, clamp to 0 safely
     customer.balance = Math.max(0, customer.balance - payAmount);
     customer.lastPaymentDate = txTimestamp;
     customer.totalTransactions = (customer.totalTransactions || 0) + 1;
     await customer.save();
   }
 
-  // 6. Mark pending credit transactions as PAID if balance reached zero
+  // 6. Mark pending credit transactions as SETTLED if balance reached zero
   if (customer.balance === 0) {
     await Transaction.updateMany(
       {
@@ -252,7 +265,7 @@ const processVerifiedRazorpayPayment = async ({
         type: 'credit',
         paymentStatus: 'PENDING',
       },
-      { $set: { paymentStatus: 'PAID' } }
+      { $set: { paymentStatus: 'SETTLED' } }
     );
   }
 
@@ -275,16 +288,18 @@ const processVerifiedRazorpayPayment = async ({
     action: 'CREATE',
   });
 
-  // 9. Background Async Tasks (Blockchain block, Cache invalidation, Email, Socket event)
+  // 9. Background Async Tasks (Blockchain block, Cache invalidation, Khata AI PDF Email + SMS, Socket event)
   BlockchainService.createBlock(customer.owner, transaction._id, customer._id, transaction.amount, 'debit')
     .catch(err => console.error('Background blockchain block creation failed for Razorpay payment:', err.message));
 
   cache.invalidatePrefix(`stats_${customer.owner}`);
+  cache.invalidatePrefix(`history_${customer.owner}`);
+  cache.invalidatePrefix(`txns_${customer.owner}`);
 
-  if (customer.email) {
-    const { sendTransactionEmail } = require('./transactionMailService');
-    sendTransactionEmail(transaction._id).catch(err => console.error('Error sending auto-receipt email:', err.message));
-  }
+  const { sendAutomatedBillNotifications } = require('./transactionMailService');
+  sendAutomatedBillNotifications(transaction._id).catch((err) =>
+    console.error('Error sending automated Razorpay bill notifications:', err.message)
+  );
 
   socketService.emitRefresh('transactions');
   socketService.emitRefresh('customers');

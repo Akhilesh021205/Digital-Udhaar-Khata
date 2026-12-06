@@ -10,10 +10,15 @@ import { useAuth } from './hooks/useAuth';
 import Layout from './components/Layout/Layout';
 import Loader from './components/Common/Loader';
 import { SecurityLockProvider } from './context/SecurityLockContext';
+import { OfflineSyncProvider } from './context/OfflineSyncContext';
+import { FamilyNotificationProvider } from './context/FamilyNotificationContext';
 import { initSocket } from './services/socket';
 import API from './api/axios';
+import { isPrimaryOwner, hasPermission } from './utils/permissions';
 
-// Lazy load pages for lower initial bundle size
+import LandingPage from './pages/LandingPage';
+
+// Lazy load non-landing routes to keep initial entry bundle ultralight
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'));
 const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage'));
@@ -24,12 +29,14 @@ const CustomerDetailPage = lazy(() => import('./pages/CustomerDetailPage'));
 const CashbookPage = lazy(() => import('./pages/CashbookPage'));
 const RemindersPage = lazy(() => import('./pages/RemindersPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
-const LandingPage = lazy(() => import('./pages/LandingPage'));
 const PermanentHistoryPage = lazy(() => import('./pages/PermanentHistoryPage'));
 const SecurityLockSetup = lazy(() => import('./pages/SecuritySetupPage'));
 const BiometricDemoPage = lazy(() => import('./pages/BiometricDemoPage'));
 const BlockchainPage = lazy(() => import('./pages/BlockchainPage'));
 const PaymentCheckoutPage = lazy(() => import('./pages/PaymentCheckoutPage'));
+const DisputesAndVerificationPage = lazy(() => import('./pages/DisputesAndVerificationPage'));
+const FamilyAccessPage = lazy(() => import('./pages/FamilyAccessPage'));
+const AcceptFamilyInvitePage = lazy(() => import('./pages/AcceptFamilyInvitePage'));
 
 const PublicRoute = ({ children }) => {
   const { user, loading } = useAuth();
@@ -42,6 +49,23 @@ const SecuritySetupRoute = ({ children }) => {
   if (loading) return <Loader fullPage />;
   if (!user) return <Navigate to="/login" replace />;
   if (user.hasPin) return <Navigate to="/dashboard" replace />;
+  if (user.shopOwner) return <Navigate to="/dashboard" replace />;
+  return children;
+};
+
+const PermissionRoute = ({ perm, children }) => {
+  const { user, loading } = useAuth();
+  if (loading) return <Loader fullPage />;
+  if (!user) return <Navigate to="/login" replace />;
+  if (!hasPermission(user, perm)) return <Navigate to="/dashboard" replace />;
+  return children;
+};
+
+const PrimaryOwnerRoute = ({ children }) => {
+  const { user, loading } = useAuth();
+  if (loading) return <Loader fullPage />;
+  if (!user) return <Navigate to="/login" replace />;
+  if (!isPrimaryOwner(user)) return <Navigate to="/dashboard" replace />;
   return children;
 };
 
@@ -70,7 +94,9 @@ const AppRoutes = () => (
     {/* Public Standalone Auth Routes */}
     <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
     <Route path="/forgot-password" element={<PublicRoute><ForgotPasswordPage /></PublicRoute>} />
+    <Route path="/reset-password" element={<ResetPasswordPage />} />
     <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
+    <Route path="/accept-family-invite" element={<AcceptFamilyInvitePage />} />
     <Route path="/register" element={<PublicRoute><RegisterPage /></PublicRoute>} />
     <Route path="/security-setup" element={<SecuritySetupRoute><SecurityLockSetup /></SecuritySetupRoute>} />
     <Route path="/biometric-demo" element={<BiometricDemoPage />} />
@@ -84,14 +110,16 @@ const AppRoutes = () => (
     {/* Persistent App Shell Layout - Sidebar & Navigation stay permanently mounted during navigation */}
     <Route element={<AuthenticatedLayout />}>
       <Route path="/dashboard" element={<DashboardPage />} />
-      <Route path="/customers" element={<CustomersPage />} />
-      <Route path="/customers/:id" element={<CustomerDetailPage />} />
+      <Route path="/customers" element={<PermissionRoute perm="canViewCustomers"><CustomersPage /></PermissionRoute>} />
+      <Route path="/customers/:id" element={<PermissionRoute perm="canViewCustomers"><CustomerDetailPage /></PermissionRoute>} />
       <Route path="/transactions" element={<Navigate to="/history" replace />} />
-      <Route path="/cashbook" element={<CashbookPage />} />
-      <Route path="/reminders" element={<RemindersPage />} />
+      <Route path="/cashbook" element={<PermissionRoute perm="canViewCustomers"><CashbookPage /></PermissionRoute>} />
+      <Route path="/reminders" element={<PrimaryOwnerRoute><RemindersPage /></PrimaryOwnerRoute>} />
       <Route path="/settings" element={<SettingsPage />} />
-      <Route path="/history" element={<PermanentHistoryPage />} />
-      <Route path="/blockchain" element={<BlockchainPage />} />
+      <Route path="/history" element={<PermissionRoute perm="canViewCustomers"><PermanentHistoryPage /></PermissionRoute>} />
+      <Route path="/disputes" element={<PermissionRoute perm="canViewCustomers"><DisputesAndVerificationPage /></PermissionRoute>} />
+      <Route path="/family" element={<PrimaryOwnerRoute><FamilyAccessPage /></PrimaryOwnerRoute>} />
+      <Route path="/blockchain" element={<PrimaryOwnerRoute><BlockchainPage /></PrimaryOwnerRoute>} />
     </Route>
 
     <Route path="*" element={<Navigate to="/" replace />} />
@@ -128,15 +156,19 @@ function App() {
       } catch (e) {}
     }, 8 * 60 * 1000);
 
-    // 3. Prefetch core datasets in background for instant hydration
+    // 3. Prefetch core datasets in background for instant hydration (strictly matching user permissions)
     try {
       const storedUser = JSON.parse(localStorage.getItem('udhaar-user'));
       if (storedUser?.token) {
-        API.get('/transactions/stats').catch(() => {});
-        API.get('/customers?sort=balance-high').catch(() => {});
-        API.get('/customers').catch(() => {});
-        API.get('/cashbook', { params: { period: 'today' } }).catch(() => {});
-        API.get('/history').catch(() => {});
+        if (hasPermission(storedUser, 'canViewCustomers') || hasPermission(storedUser, 'canViewAnalytics')) {
+          API.get('/transactions/stats').catch(() => {});
+        }
+        if (hasPermission(storedUser, 'canViewCustomers')) {
+          API.get('/customers?sort=balance-high').catch(() => {});
+          API.get('/customers').catch(() => {});
+          API.get('/cashbook', { params: { period: 'today' } }).catch(() => {});
+          API.get('/history').catch(() => {});
+        }
       }
     } catch (e) {
       // Safe fail
@@ -151,17 +183,21 @@ function App() {
         <AuthProvider>
             <LanguageProvider>
               <SecurityLockProvider>
-                <Suspense fallback={<Loader fullPage />}>
-                  <AppRoutes />
-                </Suspense>
-                <ToastContainer
-                  position="top-right"
-                  autoClose={2500}
-                  hideProgressBar
-                  pauseOnHover={false}
-                  pauseOnFocusLoss={false}
-                  toastClassName="dark:bg-slate-800 dark:text-white font-medium text-xs rounded-xl shadow-lg border border-slate-200 dark:border-slate-700"
-                />
+                <OfflineSyncProvider>
+                  <FamilyNotificationProvider>
+                    <Suspense fallback={<Loader fullPage />}>
+                      <AppRoutes />
+                    </Suspense>
+                    <ToastContainer
+                      position="top-right"
+                      autoClose={2500}
+                      hideProgressBar
+                      pauseOnHover={false}
+                      pauseOnFocusLoss={false}
+                      toastClassName="dark:bg-slate-800 dark:text-white font-medium text-xs rounded-xl shadow-lg border border-slate-200 dark:border-slate-700"
+                    />
+                  </FamilyNotificationProvider>
+                </OfflineSyncProvider>
               </SecurityLockProvider>
             </LanguageProvider>
         </AuthProvider>

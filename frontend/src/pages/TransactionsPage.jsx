@@ -5,6 +5,7 @@ import Header from '../components/Layout/Header';
 import Modal from '../components/Common/Modal';
 import Loader from '../components/Common/Loader';
 import ConfirmDialog from '../components/Common/ConfirmDialog';
+import ProofPhotoInput from '../components/Common/ProofPhotoInput';
 import { useLanguage } from '../context/LanguageContext';
 import { toast } from 'react-toastify';
 import { HiOutlineTrash, HiOutlinePlus, HiOutlineCheckCircle, HiOutlinePencil, HiOutlineXCircle, HiOutlinePhotograph, HiOutlineExternalLink } from 'react-icons/hi';
@@ -17,7 +18,7 @@ const TransactionsPage = () => {
   const [deleteTxnId, setDeleteTxnId] = useState(null);
   const [filters, setFilters] = useState({ type: '', customer: '', startDate: '', endDate: '', status: '' });
   const [showAddModal, setShowAddModal] = useState(false);
-  const [txnForm, setTxnForm] = useState({ customer: '', type: 'credit', amount: '', description: '', date: new Date().toISOString().split('T')[0], paymentMode: 'cash' });
+  const [txnForm, setTxnForm] = useState({ customer: '', type: 'credit', amount: '', description: '', date: new Date().toISOString().split('T')[0], paymentMode: 'cash', billImageUrl: '' });
   const [submitting, setSubmitting] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingTxn, setEditingTxn] = useState(null);
@@ -119,7 +120,7 @@ const TransactionsPage = () => {
       await API.post('/transactions', txnForm);
       toast.success(txnForm.type === 'credit' ? t('udhaarRecorded') : t('paymentRecorded'));
       setShowAddModal(false);
-      setTxnForm({ customer: '', type: 'credit', amount: '', description: '', date: new Date().toISOString().split('T')[0], paymentMode: 'cash' });
+      setTxnForm({ customer: '', type: 'credit', amount: '', description: '', date: new Date().toISOString().split('T')[0], paymentMode: 'cash', billImageUrl: '' });
       fetchData();
     } catch (err) { toast.error(err.response?.data?.message || 'Failed'); }
     finally { setSubmitting(false); }
@@ -554,6 +555,11 @@ const TransactionsPage = () => {
             </div>
             <input className="w-full px-4 py-2.5 bg-pure-white border border-soft-gray rounded-xl text-sm focus:outline-none focus:border-orange transition-all" type="date" value={txnForm.date} onChange={(e) => setTxnForm({...txnForm, date: e.target.value})} />
           </div>
+
+          <ProofPhotoInput
+            value={txnForm.billImageUrl || ''}
+            onChange={(val) => setTxnForm((prev) => ({ ...prev, billImageUrl: val }))}
+          />
 
           {/* Live Preview Card */}
           {txnForm.customer && txnForm.amount && parseFloat(txnForm.amount) > 0 && (() => {

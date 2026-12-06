@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import API, { getCachedData } from '../api/axios';
 import { useAuth } from '../hooks/useAuth';
+import { isPrimaryOwner } from '../utils/permissions';
 import { useLanguage } from '../context/LanguageContext';
 import { Capacitor } from '@capacitor/core';
 import { BiometricService } from '../services/biometricService';
@@ -265,6 +266,7 @@ const versionFeatures = [
 
 const SettingsPage = () => {
   const { user, updateUser, logout } = useAuth();
+  const isFamilyMember = Boolean(user && !isPrimaryOwner(user));
   const { t } = useLanguage();
   const navigate = useNavigate();
   const fileInputRef = useRef(null);
@@ -275,6 +277,7 @@ const SettingsPage = () => {
     phone: user?.phone || '',
     upiId: user?.upiId || '',
     avatar: user?.avatar || '',
+    profileId: user?.profileId || '',
   });
   const [saving, setSaving] = useState(false);
 
@@ -410,10 +413,11 @@ const SettingsPage = () => {
   };
 
   useEffect(() => {
+    if (isFamilyMember) return;
     fetchTrash();
     fetchLoginActivities();
     fetchCloudBackupStatus();
-  }, []);
+  }, [isFamilyMember]);
 
   const handleRestoreCustomer = async (id) => {
     try {
@@ -1093,11 +1097,19 @@ const SettingsPage = () => {
     e.preventDefault();
     setSaving(true);
     try {
-      const { data } = await API.put('/auth/me', form);
+      const payload = isFamilyMember
+        ? {
+            name: form.name,
+            phone: form.phone,
+            avatar: form.avatar,
+            profileId: form.profileId,
+          }
+        : form;
+      const { data } = await API.put('/auth/me', payload);
       updateUser(data.data);
       toast.success(t('profileUpdated'));
     } catch (err) {
-      toast.error('Update failed');
+      toast.error(err.response?.data?.message || 'Update failed');
     } finally {
       setSaving(false);
     }
@@ -1358,9 +1370,17 @@ const SettingsPage = () => {
 
   return (
     <>
-      <Header title={t('settings')} subtitle={t('manageProfile')} />
+      <Header
+        title={isFamilyMember ? 'My Profile Settings' : t('settings')}
+        subtitle={
+          isFamilyMember
+            ? 'Manage your name, phone number, profile picture, and Profile ID'
+            : t('manageProfile')
+        }
+      />
 
-      {/* Quick Access Feature Navigation Bar */}
+      {/* Quick Access Feature Navigation Bar (Primary Owner Only) */}
+      {!isFamilyMember && (
       <div className="flex items-center justify-between gap-3 mb-5 flex-wrap">
         <div className="flex items-center gap-2 overflow-x-auto py-1 scrollbar-none">
           <button
@@ -1394,13 +1414,23 @@ const SettingsPage = () => {
           </button>
         </div>
       </div>
+      )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start w-full">
-        {/* Left Column: Profile, Security, UPI & Trash Bin */}
-        <div className="lg:col-span-6 space-y-6">
+      <div className={isFamilyMember ? 'max-w-2xl mx-auto w-full' : 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-start w-full'}>
+        {/* Left Column: Profile (and Owner-only Security, UPI & Trash Bin) */}
+        <div className={isFamilyMember ? 'space-y-6' : 'lg:col-span-6 space-y-6'}>
           {/* 1. Profile Card */}
           <div id="profile-section" className="bg-pure-white border border-soft-gray rounded-2xl p-7 shadow-sm">
-            <h3 className="text-lg font-bold text-deep-navy mb-5 mt-0">{t('storeProfile')}</h3>
+            <div className="flex items-center justify-between gap-2 mb-5">
+              <h3 className="text-lg font-bold text-deep-navy m-0">
+                {isFamilyMember ? 'Profile Information' : t('storeProfile')}
+              </h3>
+              {isFamilyMember && (
+                <span className="px-2.5 py-1 rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-[11px] font-bold">
+                  {user?.familyRoleLabel || 'Family Member'} • {user?.storeName}
+                </span>
+              )}
+            </div>
             <form onSubmit={handleSubmit} className="space-y-4">
               {/* Profile Picture Section */}
               <div className="space-y-1.5">
@@ -1463,13 +1493,24 @@ const SettingsPage = () => {
                 <label className="block text-xs font-bold text-slate-gray uppercase tracking-wider">{t('yourName')}</label>
                 <input className="w-full px-4 py-2.5 bg-pure-white border border-soft-gray rounded-xl text-sm focus:outline-none focus:border-orange transition-all" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
               </div>
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-gray uppercase tracking-wider">{t('storeName')}</label>
-                <input className="w-full px-4 py-2.5 bg-pure-white border border-soft-gray rounded-xl text-sm focus:outline-none focus:border-orange transition-all" value={form.storeName} onChange={(e) => setForm({ ...form, storeName: e.target.value })} required />
-              </div>
+              {!isFamilyMember && (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-gray uppercase tracking-wider">{t('storeName')}</label>
+                  <input className="w-full px-4 py-2.5 bg-pure-white border border-soft-gray rounded-xl text-sm focus:outline-none focus:border-orange transition-all" value={form.storeName} onChange={(e) => setForm({ ...form, storeName: e.target.value })} required />
+                </div>
+              )}
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-slate-gray uppercase tracking-wider">{t('phoneNumber')}</label>
                 <input className="w-full px-4 py-2.5 bg-pure-white border border-soft-gray rounded-xl text-sm focus:outline-none focus:border-orange transition-all" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+              </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-slate-gray uppercase tracking-wider">Profile ID</label>
+                <input
+                  className="w-full px-4 py-2.5 bg-pure-white border border-soft-gray rounded-xl text-sm focus:outline-none focus:border-orange transition-all font-mono"
+                  placeholder="e.g. EMP-01 or KHATA-FAM-01"
+                  value={form.profileId}
+                  onChange={(e) => setForm({ ...form, profileId: e.target.value })}
+                />
               </div>
 
               <button className="inline-flex items-center justify-center px-5 py-2.5 bg-orange hover:bg-orange-hover text-white rounded-xl text-sm font-bold border-none cursor-pointer transition-colors shadow-sm hover:shadow disabled:opacity-50 mt-2" type="submit" disabled={saving}>
@@ -1478,6 +1519,8 @@ const SettingsPage = () => {
             </form>
           </div>
 
+          {!isFamilyMember && (
+          <>
           {/* 2. App Security Card */}
           <div className="bg-pure-white border border-soft-gray rounded-2xl p-7 shadow-sm">
             <h3 className="text-lg font-bold text-deep-navy mb-5 mt-0">App Security</h3>
@@ -1653,9 +1696,12 @@ const SettingsPage = () => {
               </div>
             )}
           </div>
+          </>
+          )}
         </div>
 
-        {/* Right Column: Data Backup, Login Activity & Emergency Lock */}
+        {/* Right Column: Data Backup, Login Activity & Emergency Lock (Primary Owner Only) */}
+        {!isFamilyMember && (
         <div className="lg:col-span-6 space-y-6">
           {/* 5. Data Backup & Restore Card */}
           <div className="bg-pure-white border border-soft-gray rounded-2xl p-7 shadow-sm">
@@ -1860,9 +1906,11 @@ const SettingsPage = () => {
             </button>
           </div>
         </div>
+        )}
       </div>
 
       {/* 8. App Version & Features Information (Placed inside Settings at last) */}
+      {!isFamilyMember && (
       <div id="app-features-details" className="relative mt-10 overflow-hidden bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-6 sm:p-9 shadow-md shadow-slate-200/40 dark:shadow-black/20">
         {/* Subtle decorative accent line on top */}
         <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-red-600 via-rose-500 to-amber-500" />
@@ -1973,6 +2021,7 @@ const SettingsPage = () => {
           </span>
         </div>
       </div>
+      )}
 
       {/* Real-time Biometric Registration Wizard Modal */}
       {showRegisterModal && (

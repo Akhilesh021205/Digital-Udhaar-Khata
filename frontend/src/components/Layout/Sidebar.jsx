@@ -1,22 +1,37 @@
 import { NavLink } from 'react-router-dom';
 import { useLanguage } from '../../context/LanguageContext';
+import { useAuth } from '../../hooks/useAuth';
+import { useFamilyNotifications } from '../../context/FamilyNotificationContext';
+import { isPrimaryOwner as checkPrimaryOwner, hasPermission } from '../../utils/permissions';
 import { 
   HiOutlineHome, 
   HiOutlineUsers, 
   HiOutlineCog, 
   HiOutlineBookOpen, 
-  HiOutlineClock
+  HiOutlineClock,
+  HiOutlineShieldCheck,
+  HiOutlineUserGroup
 } from 'react-icons/hi';
 import Logo from '../Common/Logo';
 
 const Sidebar = () => {
   const { t } = useLanguage();
+  const { user } = useAuth();
+  const { pendingApprovals } = useFamilyNotifications();
+  const isPrimaryOwner = checkPrimaryOwner(user);
+  const canViewCustomers = hasPermission(user, 'canViewCustomers');
 
   const links = [
     { to: '/dashboard', icon: <HiOutlineHome size={19} />, label: t('dashboard') || 'Dashboard' },
-    { to: '/customers', icon: <HiOutlineUsers size={19} />, label: t('customers') || 'Customers' },
-    { to: '/cashbook', icon: <HiOutlineBookOpen size={19} />, label: t('cashbook') || 'Cashbook' },
-    { to: '/history', icon: <HiOutlineClock size={19} />, label: t('transactionHistory') || 'History' },
+    ...(canViewCustomers
+      ? [
+          { to: '/customers', icon: <HiOutlineUsers size={19} />, label: t('customers') || 'Customers' },
+          { to: '/cashbook', icon: <HiOutlineBookOpen size={19} />, label: t('cashbook') || 'Cashbook' },
+          { to: '/history', icon: <HiOutlineClock size={19} />, label: t('transactionHistory') || 'History' },
+          { to: '/disputes', icon: <HiOutlineShieldCheck size={19} />, label: 'Disputes & Checks' },
+        ]
+      : []),
+    ...(isPrimaryOwner ? [{ to: '/family', icon: <HiOutlineUserGroup size={19} />, label: 'Family Access', badge: pendingApprovals.length }] : []),
     { to: '/settings', icon: <HiOutlineCog size={19} />, label: t('settings') || 'Settings' },
   ];
 
@@ -25,6 +40,8 @@ const Sidebar = () => {
     else if (to === '/customers') import('../../pages/CustomersPage');
     else if (to === '/cashbook') import('../../pages/CashbookPage');
     else if (to === '/history') import('../../pages/PermanentHistoryPage');
+    else if (to === '/disputes') import('../../pages/DisputesAndVerificationPage');
+    else if (to === '/family') import('../../pages/FamilyAccessPage');
     else if (to === '/settings') import('../../pages/SettingsPage');
   };
 
@@ -59,7 +76,12 @@ const Sidebar = () => {
             }
           >
             <span className="text-base shrink-0">{link.icon}</span>
-            <span>{link.label}</span>
+            <span className="flex-1 text-left">{link.label}</span>
+            {link.badge > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black shadow-xs">
+                {link.badge}
+              </span>
+            )}
           </NavLink>
         ))}
       </nav>

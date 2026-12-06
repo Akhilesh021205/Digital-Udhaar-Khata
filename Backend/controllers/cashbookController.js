@@ -8,7 +8,7 @@ const cache = require('../utils/cache');
 const getCashbookEntries = async (req, res, next) => {
   try {
     const { period, paymentMode, search, startDate, endDate } = req.query;
-    const ownerId = req.user._id;
+    const ownerId = req.shopOwnerId || req.user._id;
 
     // Check Cache (15s TTL)
     const cacheKey = `cashbook_${ownerId}_${period || ''}_${paymentMode || ''}_${search || ''}_${startDate || ''}_${endDate || ''}`;
@@ -135,7 +135,7 @@ const createCashbookEntry = async (req, res, next) => {
     const { type, amount, description, paymentMode, category, date } = req.body;
 
     const entry = await CashbookEntry.create({
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
       type,
       amount: parseFloat(amount),
       description: description || '',
@@ -145,7 +145,7 @@ const createCashbookEntry = async (req, res, next) => {
     });
 
     // Invalidate cashbook cache for this owner
-    cache.invalidatePrefix(`cashbook_${req.user._id}`);
+    cache.invalidatePrefix(`cashbook_${req.shopOwnerId || req.user._id}`);
     socketService.emitRefresh('cashbook');
 
     res.status(201).json({
@@ -163,7 +163,7 @@ const deleteCashbookEntry = async (req, res, next) => {
   try {
     const entry = await CashbookEntry.findOne({
       _id: req.params.id,
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
     });
 
     if (!entry) {
@@ -176,7 +176,7 @@ const deleteCashbookEntry = async (req, res, next) => {
     await CashbookEntry.findByIdAndDelete(entry._id);
 
     // Invalidate cashbook cache for this owner
-    cache.invalidatePrefix(`cashbook_${req.user._id}`);
+    cache.invalidatePrefix(`cashbook_${req.shopOwnerId || req.user._id}`);
     socketService.emitRefresh('cashbook');
 
     res.status(200).json({
@@ -193,7 +193,7 @@ const deleteCashbookEntry = async (req, res, next) => {
 const downloadCashbookReport = async (req, res, next) => {
   try {
     const { period, paymentMode, search, startDate, endDate } = req.query;
-    const ownerId = req.user._id;
+    const ownerId = req.shopOwnerId || req.user._id;
 
     // Apply exact same filters for PDF report
     let query = { owner: ownerId };
@@ -269,7 +269,7 @@ const downloadCashbookReport = async (req, res, next) => {
 // @route   GET /api/cashbook/export
 const exportCashbookExcel = async (req, res, next) => {
   try {
-    const ownerId = req.user._id;
+    const ownerId = req.shopOwnerId || req.user._id;
     const entries = await CashbookEntry.find({ owner: ownerId }).sort({ date: 1 });
     
     let csv = 'Date,Type,Amount (INR),Category,Payment Mode,Description\n';

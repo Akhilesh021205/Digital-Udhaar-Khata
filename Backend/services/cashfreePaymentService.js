@@ -2,19 +2,18 @@ const axios = require('axios');
 const crypto = require('crypto');
 const Transaction = require('../models/Transaction');
 const Customer = require('../models/Customer');
+const User = require('../models/User');
 const CustomerHistory = require('../models/CustomerHistory');
 const BlockchainService = require('./blockchainService');
 const socketService = require('./socketService');
 const cache = require('../utils/cache');
+const { markTokenUsed } = require('./paymentTokenService');
 
-const getCashfreeConfig = () => {
-  let appId = (process.env.CASHFREE_CLIENT_ID || '').trim().replace(/^["']|["']$/g, '');
-  let secretKey = (process.env.CASHFREE_CLIENT_SECRET || '').trim().replace(/^["']|["']$/g, '');
-
+const getCashfreeConfig = async () => {
+  const appId = (process.env.CASHFREE_CLIENT_ID || process.env.CASHFREE_APP_ID || '').trim().replace(/^["']|["']$/g, '');
+  const secretKey = (process.env.CASHFREE_CLIENT_SECRET || process.env.CASHFREE_SECRET_KEY || '').trim().replace(/^["']|["']$/g, '');
   const envVal = (process.env.CASHFREE_ENV || '').trim().toUpperCase();
-  // If the credentials are test keys (starting with TEST or containing _test_),
-  // they MUST use the Cashfree sandbox endpoint. Attempting to use api.cashfree.com
-  // with test keys causes Cashfree to respond with 401: "authentication Failed".
+
   const isTestKey = appId.toUpperCase().startsWith('TEST') || secretKey.toLowerCase().includes('_test_');
   const isSandbox = isTestKey || envVal !== 'PRODUCTION';
 
@@ -25,8 +24,8 @@ const getCashfreeConfig = () => {
   return { appId, secretKey, isSandbox, baseUrl };
 };
 
-const getCashfreeHeaders = () => {
-  const { appId, secretKey } = getCashfreeConfig();
+const getCashfreeHeaders = async (ownerId = null) => {
+  const { appId, secretKey } = await getCashfreeConfig(ownerId);
   return {
     'x-client-id': appId,
     'x-client-secret': secretKey,
@@ -39,9 +38,9 @@ const getCashfreeHeaders = () => {
 /**
  * Fetch Order & Payment details directly from Cashfree PG Server API
  */
-const verifyCashfreeOrder = async (orderId) => {
-  const { baseUrl } = getCashfreeConfig();
-  const headers = getCashfreeHeaders();
+const verifyCashfreeOrder = async (orderId, ownerId = null) => {
+  const { baseUrl } = await getCashfreeConfig(ownerId);
+  const headers = await getCashfreeHeaders(ownerId);
 
   // 1. Fetch Order Details
   const orderRes = await axios.get(`${baseUrl}/orders/${orderId}`, { headers });
@@ -121,6 +120,7 @@ const processVerifiedPayment = async ({
   paymentMethod = 'upi',
   paymentGroup = 'upi',
   paymentTimestamp,
+  token,
   source = 'API'
 }) => {
   // 1. Check if transaction with this orderId, paymentId, or UTR is ALREADY SETTLED
@@ -132,7 +132,7 @@ const processVerifiedPayment = async ({
   if (queryConditions.length > 0) {
     const existingTx = await Transaction.findOne({
       $or: queryConditions,
-      paymentStatus: 'SETTLED'
+      paymentStatus: { $in: ['SETTLED', 'PAID'] }
     }).populate('customer', 'name phone balance owner');
 
     if (existingTx) {
@@ -172,7 +172,7 @@ const processVerifiedPayment = async ({
   const formattedUtr = utr ? String(utr) : null;
   const txTimestamp = paymentTimestamp ? new Date(paymentTimestamp) : new Date();
 
-  let desc = `Cashfree UPI Payment (ID: ${formattedPaymentId})`;
+  let desc = `Cashfree ${String(paymentGroup || paymentMethod || 'online').toUpperCase()} Payment (ID: ${formattedPaymentId})`;
   if (formattedUtr) desc += ` (UTR: ${formattedUtr})`;
 
   const transaction = await Transaction.create({
@@ -182,8 +182,8 @@ const processVerifiedPayment = async ({
     amount: payAmount,
     description: desc,
     date: txTimestamp,
-    paymentStatus: 'PAID',
-    paymentMode: 'upi',
+    paymentStatus: 'SETTLED',
+    paymentMode: (paymentMethod === 'upi' || paymentGroup === 'upi') ? 'upi' : 'online',
     cashfreeOrderId: orderId,
     cashfreePaymentId: formattedPaymentId,
     utr: formattedUtr,
@@ -192,7 +192,9 @@ const processVerifiedPayment = async ({
     paymentTimestamp: txTimestamp,
   });
 
-  // 4. Settle Customer Balance
+  // 4. Settle Customer Balance & award Loyalty Rewards
+  const { applyLoyaltyRewardForPayment } = require('./loyaltyService');
+  applyLoyaltyRewardForPayment(customer, payAmount);
   customer.balance = Math.max(0, customer.balance - payAmount);
   customer.lastPaymentDate = new Date();
   customer.totalTransactions = (customer.totalTransactions || 0) + 1;
@@ -210,6 +212,10 @@ const processVerifiedPayment = async ({
     );
   }
 
+  if (token) {
+    await markTokenUsed(token, transaction._id);
+  }
+
   // 6. Log to Customer Permanent History
   await CustomerHistory.create({
     owner: customer.owner,
@@ -224,16 +230,18 @@ const processVerifiedPayment = async ({
     action: 'CREATE',
   });
 
-  // 7. Background Async Tasks (Blockchain block, Cache invalidation, Email, Socket event)
+  // 7. Background Async Tasks (Blockchain block, Cache invalidation, Khata AI PDF Email + SMS, Socket event)
   BlockchainService.createBlock(customer.owner, transaction._id, customer._id, transaction.amount, 'debit')
     .catch(err => console.error('Background blockchain block creation failed for Cashfree payment:', err));
 
   cache.invalidatePrefix(`stats_${customer.owner}`);
+  cache.invalidatePrefix(`history_${customer.owner}`);
+  cache.invalidatePrefix(`txns_${customer.owner}`);
 
-  if (customer.email) {
-    const { sendTransactionEmail } = require('./transactionMailService');
-    sendTransactionEmail(transaction._id).catch(err => console.error('Error sending auto-receipt email:', err));
-  }
+  const { sendAutomatedBillNotifications } = require('./transactionMailService');
+  sendAutomatedBillNotifications(transaction._id).catch((err) =>
+    console.error('Error sending automated Cashfree bill notifications:', err)
+  );
 
   socketService.emitRefresh('transactions');
   socketService.emitRefresh('customers');

@@ -1,11 +1,12 @@
 const express = require('express');
 const router = express.Router();
 const CustomerHistory = require('../models/CustomerHistory');
-const { protect } = require('../middleware/authMiddleware');
+const { protect, requirePermission } = require('../middleware/authMiddleware');
 const cache = require('../utils/cache');
 
 // Authenticate all routes
 router.use(protect);
+router.use(requirePermission('canViewCustomers'));
 
 // @desc    Get permanent customer ledger history logs
 // @route   GET /api/history
@@ -13,15 +14,16 @@ router.get('/', async (req, res, next) => {
   try {
     const { search, customerId, limit } = req.query;
     const queryLimit = parseInt(limit) || 100;
+    const ownerId = req.shopOwnerId || req.user._id;
 
     // Check Cache (15s TTL)
-    const cacheKey = `history_${req.user._id}_${search || ''}_${customerId || ''}_${queryLimit}`;
+    const cacheKey = `history_${ownerId}_${search || ''}_${customerId || ''}_${queryLimit}`;
     const cachedData = cache.get(cacheKey);
     if (cachedData) {
       return res.status(200).json(cachedData);
     }
 
-    let query = { owner: req.user._id };
+    let query = { owner: ownerId };
 
     if (customerId) {
       query.customerId = customerId;

@@ -215,6 +215,32 @@ const customerSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Customer Loyalty Rewards
+    loyaltyPoints: {
+      type: Number,
+      default: 0,
+    },
+    totalPointsEarned: {
+      type: Number,
+      default: 0,
+    },
+    totalPointsRedeemed: {
+      type: Number,
+      default: 0,
+    },
+    loyaltyTier: {
+      type: String,
+      enum: ['Bronze', 'Silver', 'Gold', 'Platinum'],
+      default: 'Bronze',
+    },
+    onTimePaymentsCount: {
+      type: Number,
+      default: 0,
+    },
+    expectedPaymentDate: {
+      type: Date,
+      default: null,
+    },
   },
   {
     timestamps: true,

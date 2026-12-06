@@ -1,15 +1,23 @@
 import { NavLink } from 'react-router-dom';
 import { HiOutlineHome, HiOutlineUsers, HiOutlineBookOpen, HiOutlineClock, HiOutlineCog } from 'react-icons/hi';
 import { useLanguage } from '../../context/LanguageContext';
+import { useAuth } from '../../hooks/useAuth';
+import { hasPermission } from '../../utils/permissions';
 
 const MobileBottomNav = () => {
   const { t } = useLanguage();
+  const { user } = useAuth();
+  const canViewCustomers = hasPermission(user, 'canViewCustomers');
 
   const tabs = [
     { to: '/dashboard', icon: HiOutlineHome, label: t('dashboard') || 'Home', end: true },
-    { to: '/customers', icon: HiOutlineUsers, label: t('customers') || 'Customers' },
-    { to: '/cashbook', icon: HiOutlineBookOpen, label: t('cashbook') || 'Cashbook' },
-    { to: '/history', icon: HiOutlineClock, label: 'History' },
+    ...(canViewCustomers
+      ? [
+          { to: '/customers', icon: HiOutlineUsers, label: t('customers') || 'Customers' },
+          { to: '/cashbook', icon: HiOutlineBookOpen, label: t('cashbook') || 'Cashbook' },
+          { to: '/history', icon: HiOutlineClock, label: 'History' },
+        ]
+      : []),
     { to: '/settings', icon: HiOutlineCog, label: t('settings') || 'Settings' },
   ];
 

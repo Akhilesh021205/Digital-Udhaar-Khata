@@ -140,7 +140,7 @@ const LoginPage = () => {
         </div>
 
         {error && (
-          <div className="bg-red-50 border border-red-200 rounded-xl p-3.5 mb-4 text-[#DC2626] text-sm text-center font-medium animate-pulse">
+          <div className="bg-red-50 border border-red-200 rounded-xl p-3.5 mb-4 text-[#DC2626] text-sm text-center font-medium">
             {error}
           </div>
         )}

@@ -1,3 +1,4 @@
+const axios = require('axios');
 const Customer = require('../models/Customer');
 const Transaction = require('../models/Transaction');
 const User = require('../models/User');
@@ -5,6 +6,48 @@ const { sendEmail } = require('./mailService');
 const { generateStatementBuffer, generateReceiptPDFBuffer } = require('./pdfService');
 const { getFrontendUrl } = require('../utils/urlHelper');
 const { generatePaymentLink } = require('./paymentTokenService');
+const { getEffectiveSmsCredentials, sendOwnerSMS } = require('./smsService');
+
+const generateKhataAiSummary = async ({ customerName, storeName, type, amount, balance, paymentMethod, description }) => {
+  const fallback =
+    type === 'debit'
+      ? `Khata AI verified your payment of ₹${amount.toFixed(2)} via ${paymentMethod || 'Online Payment'} at ${storeName}. ${balance <= 0 ? 'All dues are now cleared.' : `Remaining balance is ₹${balance.toFixed(2)}.`}`
+      : `Khata AI recorded your purchase bill of ₹${amount.toFixed(2)}${description ? ` (${description})` : ''} at ${storeName}. Updated balance due: ₹${balance.toFixed(2)}.`;
+
+  const apiKey = (process.env.GROQ_API_KEY || '').trim();
+  if (!apiKey) return fallback;
+
+  try {
+    const prompt =
+      type === 'debit'
+        ? `Write a polite 1-sentence payment receipt summary (under 28 words, no markdown) for customer "${customerName}" who paid ₹${amount.toFixed(2)} via ${paymentMethod || 'online'} to "${storeName}". Remaining balance is ₹${balance.toFixed(2)}.`
+        : `Write a polite 1-sentence purchase bill summary (under 28 words, no markdown) for customer "${customerName}" for ₹${amount.toFixed(2)} (${description || 'items'}) at "${storeName}". Total due is ₹${balance.toFixed(2)}.`;
+
+    const resp = await axios.post(
+      'https://api.groq.com/openai/v1/chat/completions',
+      {
+        model: 'llama-3.1-8b-instant',
+        messages: [
+          { role: 'system', content: 'You are Khata AI, a concise digital ledger billing assistant for Indian shops.' },
+          { role: 'user', content: prompt },
+        ],
+        max_tokens: 70,
+        temperature: 0.3,
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        timeout: 2500,
+      }
+    );
+    const aiText = resp.data?.choices?.[0]?.message?.content?.trim();
+    return aiText || fallback;
+  } catch {
+    return fallback;
+  }
+};
 
 /**
  * Send a bill email for credit (Udhaar) transactions or a payment confirmation email for debit (Jama) transactions.
@@ -18,8 +61,26 @@ const sendTransactionEmail = async (transactionId) => {
     const owner = await User.findById(transaction.owner);
 
     if (!customer || !owner || !customer.email) {
-      return;
+      return { emailSent: false, reason: !customer?.email ? 'missing_email' : 'missing_record' };
     }
+
+    const gatewayLabel = transaction.razorpayPaymentId
+      ? 'Secured via Razorpay'
+      : transaction.cashfreePaymentId
+        ? 'Secured via Cashfree'
+        : transaction.billImageUrl
+          ? 'Verified by Khata AI'
+          : 'Khata AI Ledger';
+
+    const khataAiNote = await generateKhataAiSummary({
+      customerName: customer.name || 'Customer',
+      storeName: owner.storeName || 'AI Digital Khata',
+      type: transaction.type,
+      amount: transaction.amount,
+      balance: customer.balance,
+      paymentMethod: transaction.paymentGroup || transaction.paymentMethod || transaction.paymentMode,
+      description: transaction.description,
+    });
 
     const storeName = owner.storeName || 'AI Digital Khata';
     const customerFirstName = customer.name ? customer.name.split(' ')[0] : 'Valued Customer';
@@ -138,7 +199,7 @@ const sendTransactionEmail = async (transactionId) => {
       const customerAddress = customer.address || 'Not specified';
       const customerInitial = customerName.charAt(0).toUpperCase();
 
-      const textMessage = `Namaste ${customerFirstName}!\n\nThis is an automated bill notification from KathaGPT.\n\nA new purchase has been recorded on your account at ${storeName}.\n\nBill Details:\n- Amount: ₹${transaction.amount.toFixed(2)}\n- Purchased Products: ${transaction.description || 'Not specified'}\n- Date: ${dateStr}\n\nYour total outstanding balance is now ₹${customer.balance.toFixed(2)}.\n\nYou can view your statement or pay online here: ${customerPaymentUrl}\n\nThank you!\nKathaGPT`;
+      const textMessage = `Namaste ${customerFirstName}!\n\n${khataAiNote}\n\nBill Details (${storeName}):\n- Amount: ₹${transaction.amount.toFixed(2)}\n- Purchased Products: ${transaction.description || 'Not specified'}\n- Date: ${dateStr}\n\nYour total outstanding balance is now ₹${customer.balance.toFixed(2)}.\n\nA PDF statement bill is attached. Pay online anytime: ${customerPaymentUrl}\n\nThank you!\nKhata AI`;
 
       const htmlMessage = `
         <div style="background-color: #f1f5f9; padding: 24px 12px; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;">
@@ -174,7 +235,7 @@ const sendTransactionEmail = async (transactionId) => {
                   <td style="text-align: right; vertical-align: middle; width: 140px;">
                     <div style="display: inline-block; padding: 6px 12px; background-color: #ecfdf5; border: 1px solid #d1fae5; border-radius: 20px; color: #065f46; font-size: 9px; font-weight: bold;">
                       <span style="display: inline-block; width: 6px; height: 6px; background-color: #10b981; border-radius: 50%; margin-right: 4px; vertical-align: middle;"></span>
-                      Secured by Cashfree
+                      ${gatewayLabel}
                     </div>
                   </td>
                 </tr>
@@ -184,7 +245,7 @@ const sendTransactionEmail = async (transactionId) => {
               <div style="background-color: #fff7ed; border: 1px solid #ffedd5; border-radius: 16px; padding: 16px; text-align: center; margin-bottom: 20px;">
                 <img src="https://img.icons8.com/fluency/48/invoice.png" width="24" height="24" style="vertical-align: middle; margin-bottom: 4px;" />
                 <h2 style="margin: 4px 0 0 0; color: #c2410c; font-size: 16px; font-weight: 900; letter-spacing: -0.3px;">New Purchase Recorded</h2>
-                <p style="margin: 2px 0 0 0; color: #ea580c; font-size: 11px; font-weight: 600;">You Gave (Credit) transaction has been added.</p>
+                <p style="margin: 4px 0 0 0; color: #9a3412; font-size: 11px; font-weight: 600;">${khataAiNote}</p>
               </div>
 
               <!-- Metadata -->
@@ -384,7 +445,8 @@ const sendTransactionEmail = async (transactionId) => {
         attachments: pdfAttachment ? [pdfAttachment] : [],
       });
 
-      console.log(`🤖 KathaGPT sent bill invoice${pdfAttachment ? ' + statement PDF' : ''} for credit txn to ${customer.name}`);
+      console.log(`🤖 Khata AI sent bill invoice${pdfAttachment ? ' + statement PDF' : ''} for credit txn to ${customer.name}`);
+      return { emailSent: true, pdfAttached: Boolean(pdfAttachment) };
     } else {
       // ─── DEBIT TRANSACTION (PAYMENT RECEIVED) ───
       const dateObj = new Date(transaction.date);
@@ -498,7 +560,7 @@ const sendTransactionEmail = async (transactionId) => {
         customerTransactions
       );
 
-      const textMessage = `Namaste ${customerFirstName}!\n\nThis is an automated notification from KathaGPT.\n\nWe have successfully received your payment of ₹${amountVal.toFixed(2)} at ${storeName}.\n\nPayment Details:\n- Amount: ₹${amountVal.toFixed(2)}\n- UTR / Ref No: ${utrVal}\n- Date: ${paymentDate} ${paymentTime}\n\nYour remaining outstanding balance is ₹${finalBalanceVal.toFixed(2)} ${balanceLabel}.\n\nA detailed copy of your payment receipt is attached to this email as a PDF.\n\nThank you for your payment!\nKathaGPT`;
+      const textMessage = `Namaste ${customerFirstName}!\n\n${khataAiNote}\n\nPayment Details (${storeName}):\n- Amount: ₹${amountVal.toFixed(2)}\n- Method: ${paymentMethod}\n- UTR / Ref No: ${utrVal}\n- Date: ${paymentDate} ${paymentTime}\n\nYour remaining outstanding balance is ₹${finalBalanceVal.toFixed(2)} ${balanceLabel}.\n\nYour Khata AI official PDF receipt is attached to this email.\n\nThank you for your payment!\nKhata AI`;
 
       const htmlMessage = `
         <div style="background-color: #f1f5f9; padding: 24px 12px; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;">
@@ -534,7 +596,7 @@ const sendTransactionEmail = async (transactionId) => {
                   <td style="text-align: right; vertical-align: middle; width: 140px;">
                     <div style="display: inline-block; padding: 6px 12px; background-color: #ecfdf5; border: 1px solid #d1fae5; border-radius: 20px; color: #065f46; font-size: 9px; font-weight: bold;">
                       <span style="display: inline-block; width: 6px; height: 6px; background-color: #10b981; border-radius: 50%; margin-right: 4px; vertical-align: middle;"></span>
-                      Secured by Cashfree
+                      ${gatewayLabel}
                     </div>
                   </td>
                 </tr>
@@ -544,7 +606,7 @@ const sendTransactionEmail = async (transactionId) => {
               <div style="background-color: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 16px; padding: 16px; text-align: center; margin-bottom: 20px;">
                 <img src="https://img.icons8.com/fluency/48/ok.png" width="24" height="24" style="vertical-align: middle; margin-bottom: 4px;" />
                 <h2 style="margin: 4px 0 0 0; color: #065f46; font-size: 16px; font-weight: 900; letter-spacing: -0.3px;">Payment Successful!</h2>
-                <p style="margin: 2px 0 0 0; color: #047857; font-size: 11px; font-weight: 600;">Thank you for your payment.</p>
+                <p style="margin: 4px 0 0 0; color: #047857; font-size: 11px; font-weight: 600;">${khataAiNote}</p>
               </div>
 
               <!-- Receipt Metadata -->
@@ -699,7 +761,7 @@ const sendTransactionEmail = async (transactionId) => {
               <!-- Disclaimer -->
               <div style="border-top: 1px solid #f1f5f9; margin-top: 20px; padding-top: 12px; text-align: center; font-size: 9px; color: #94a3b8; font-weight: 600;">
                 This is a computer generated receipt and does not require any signature.<br />
-                Powered by AI Digital Khata &nbsp;|&nbsp; Secured by Cashfree Payments
+                Powered by Khata AI (AI Digital Khata) &nbsp;|&nbsp; ${gatewayLabel}
               </div>
             </div>
           </div>
@@ -719,11 +781,80 @@ const sendTransactionEmail = async (transactionId) => {
         ]
       });
 
-      console.log(`🤖 KathaGPT sent payment receipt PDF to ${customer.name}`);
+      console.log(`🤖 Khata AI sent payment receipt PDF to ${customer.name}`);
+      return { emailSent: true, pdfAttached: true };
     }
   } catch (error) {
     console.error('❌ Error sending transaction email:', error);
+    return { emailSent: false, error: error.message };
   }
 };
 
-module.exports = { sendTransactionEmail };
+/**
+ * Send automated SMS bill/receipt using Shop Owner's configured SMS provider (Fast2SMS / Twilio).
+ */
+const sendTransactionSMS = async (transactionId) => {
+  try {
+    const transaction = await Transaction.findById(transactionId);
+    if (!transaction) return { success: false, status: 'not_found' };
+
+    const customer = await Customer.findById(transaction.customer);
+    const owner = await User.findById(transaction.owner);
+    if (!customer || !owner || !customer.phone) {
+      return { success: false, status: 'skipped', message: 'Customer phone missing.' };
+    }
+
+    const creds = await getEffectiveSmsCredentials(owner._id);
+    if (!creds.enabled) return { success: false, status: 'disabled' };
+    if (transaction.type === 'credit' && !creds.autoSendOnCredit) return { success: false, status: 'disabled_credit' };
+    if (transaction.type === 'debit' && !creds.autoSendOnPayment) return { success: false, status: 'disabled_payment' };
+
+    const storeName = owner.storeName || 'AI Digital Khata';
+    let checkoutUrl = `${getFrontendUrl()}/pay/${customer._id}`;
+    try {
+      const linkRes = await generatePaymentLink(customer._id, owner._id);
+      if (linkRes?.paymentUrl) checkoutUrl = linkRes.paymentUrl;
+    } catch {}
+
+    const amountStr = Number(transaction.amount || 0).toFixed(2);
+    const balanceStr = Math.max(0, Number(customer.balance || 0)).toFixed(2);
+    const refId = transaction.utr || transaction.razorpayPaymentId || transaction.cashfreePaymentId || String(transaction._id).slice(-8).toUpperCase();
+    const methodLabel = (transaction.paymentGroup || transaction.paymentMethod || transaction.paymentMode || 'ONLINE').toUpperCase();
+
+    const smsBody =
+      transaction.type === 'debit'
+        ? `${storeName} (Khata AI): Paid Rs.${amountStr} via ${methodLabel}. Ref: ${refId}. Remaining Due: Rs.${balanceStr}. Receipt: ${checkoutUrl}`
+        : `${storeName} (Khata AI): New bill Rs.${amountStr}${transaction.description ? ` (${transaction.description.slice(0, 35)})` : ''}. Total Due: Rs.${balanceStr}. Pay online: ${checkoutUrl}`;
+
+    return await sendOwnerSMS({
+      ownerId: owner._id,
+      to: customer.phone,
+      message: smsBody,
+      allowUnconfigured: true,
+    });
+  } catch (error) {
+    console.error('Error sending transaction SMS:', error.message);
+    return { success: false, status: 'error', message: error.message };
+  }
+};
+
+/**
+ * Send both Khata AI Email (+ PDF) and SMS bill/receipt automatically.
+ */
+const sendAutomatedBillNotifications = async (transactionId) => {
+  const [emailRes, smsRes] = await Promise.allSettled([
+    sendTransactionEmail(transactionId),
+    sendTransactionSMS(transactionId),
+  ]);
+
+  return {
+    email: emailRes.status === 'fulfilled' ? emailRes.value : { emailSent: false },
+    sms: smsRes.status === 'fulfilled' ? smsRes.value : { success: false },
+  };
+};
+
+module.exports = {
+  sendTransactionEmail,
+  sendTransactionSMS,
+  sendAutomatedBillNotifications,
+};

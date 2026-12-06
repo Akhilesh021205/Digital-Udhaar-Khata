@@ -15,6 +15,11 @@ const apiCache = new Map();
 
 const getSafeStorage = () => {
   try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch (e) {}
+  try {
     if (typeof window !== 'undefined' && window.sessionStorage) {
       return window.sessionStorage;
     }

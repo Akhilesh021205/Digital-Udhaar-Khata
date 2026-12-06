@@ -363,9 +363,11 @@ const executeReminderSend = async (customer, user) => {
 // @route   POST /api/reminders/send/:customerId
 const sendReminder = async (req, res, next) => {
   try {
+    const ownerId = req.shopOwnerId || req.user._id;
+    const ownerUser = req.user.shopOwner ? await require('../models/User').findById(ownerId) : req.user;
     const customer = await Customer.findOne({
       _id: req.params.customerId,
-      owner: req.user._id,
+      owner: ownerId,
     });
 
     if (!customer) {
@@ -375,7 +377,7 @@ const sendReminder = async (req, res, next) => {
       });
     }
 
-    const result = await executeReminderSend(customer, req.user);
+    const result = await executeReminderSend(customer, ownerUser || req.user);
 
     res.status(200).json({
       success: true,
@@ -502,13 +504,55 @@ const sendBulkReminders = async (req, res, next) => {
   }
 };
 
-// Backwards-compatible SMS wrapper redirecting to Email
+// Real SMS bill & receipt sender via server-configured SMS provider (Brevo / Fast2SMS / Twilio)
 const sendFast2SMSSMS = async (req, res, next) => {
   try {
-    req.params.customerId = req.body.customerId;
-    return await sendReminder(req, res, next);
+    const ownerId = req.shopOwnerId || req.user._id;
+    const customerId = req.body?.customerId || req.params?.customerId;
+    const customer = await Customer.findOne({
+      _id: customerId,
+      owner: ownerId,
+    });
+    if (!customer) {
+      return res.status(404).json({ success: false, message: 'Customer not found' });
+    }
+    if (!customer.phone) {
+      return res.status(400).json({ success: false, message: 'Customer phone number is missing.' });
+    }
+
+    const ownerDoc = req.user.shopOwner
+      ? await require('../models/User').findById(ownerId).select('storeName name')
+      : req.user;
+    const storeName = ownerDoc?.storeName || ownerDoc?.name || 'AI Digital Khata';
+
+    const { paymentUrl } = await generatePaymentLink(customer._id, ownerId);
+    const bal = Number(customer.balance || 0);
+    const recentTx = await Transaction.findOne({ customer: customer._id }).sort({ date: -1 });
+    const refNote = recentTx?.description ? ` (${recentTx.description.slice(0, 30)})` : '';
+
+    const message =
+      bal > 0
+        ? `${storeName} (Khata AI): Bill for ${customer.name} - Due Rs.${bal.toFixed(2)}${refNote}. Pay via UPI/Card/NetBanking: ${paymentUrl}`
+        : `${storeName} (Khata AI): Hello ${customer.name}, all dues are cleared (Balance: Rs.0.00). View receipt: ${paymentUrl}`;
+
+    const { sendOwnerSMS } = require('../services/smsService');
+    const smsRes = await sendOwnerSMS({
+      ownerId,
+      to: customer.phone,
+      message,
+      allowUnconfigured: false,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: `SMS bill sent to ${customer.name} (${customer.phone}) via ${smsRes.provider?.toUpperCase() || 'SMS'}!`,
+      data: smsRes,
+    });
   } catch (err) {
-    next(err);
+    res.status(400).json({
+      success: false,
+      message: err.message || 'Failed to send SMS bill.',
+    });
   }
 };
 

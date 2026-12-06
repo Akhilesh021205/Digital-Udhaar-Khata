@@ -77,6 +77,20 @@ const transactionSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    verificationStatus: {
+      type: String,
+      enum: ['verified', 'flagged_suspicious', 'duplicate_claim', 'pending_review'],
+      default: 'verified',
+    },
+    verificationFlags: {
+      type: [String],
+      default: [],
+    },
+    screenshotHash: {
+      type: String,
+      default: '',
+      index: true,
+    },
     date: {
       type: Date,
       default: Date.now,

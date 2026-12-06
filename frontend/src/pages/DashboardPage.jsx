@@ -2,6 +2,7 @@ import { useState, useEffect, useContext, useRef, useMemo } from 'react';
 import { Link, useNavigate, useOutletContext } from 'react-router-dom';
 import API, { getCachedData } from '../api/axios';
 import { getDeterministicPrediction, getCustomerBadges } from '../utils/prediction';
+import { hasPermission } from '../utils/permissions';
 import { useSocketSync } from '../hooks/useSocketSync';
 import Header from '../components/Layout/Header';
 import Modal from '../components/Common/Modal';
@@ -10,7 +11,11 @@ import { useLanguage } from '../context/LanguageContext';
 import { AuthContext } from '../context/AuthContext';
 import { useSpeechToText } from '../hooks/useSpeechToText';
 import { toast } from 'react-toastify';
+import { useOfflineSync } from '../context/OfflineSyncContext';
+import { Sparkles, ShieldCheck, AlertTriangle, TrendingUp, ArrowRight } from 'lucide-react';
 import LocationAddressInput from '../components/Common/LocationAddressInput';
+import { sendSmsReminderForCustomer } from '../utils/smsReminder';
+import ProofPhotoInput from '../components/Common/ProofPhotoInput';
 import {
   HiOutlineArrowUp, HiOutlineArrowDown, HiOutlineUsers,
   HiOutlineCreditCard, HiOutlineExclamation, HiOutlineClock,
@@ -22,7 +27,6 @@ import {
   HiOutlineBookOpen, HiOutlinePhone, HiOutlineChevronRight
 } from 'react-icons/hi';
 import { FaWhatsapp, FaSms, FaMobileAlt, FaPhone } from 'react-icons/fa';
-import AiVoiceCallModal from '../components/AI/AiVoiceCallModal';
 
 const defaultUserSvg = `
 <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -100,19 +104,25 @@ const DashboardPage = () => {
   const { t, lang } = useLanguage();
   const navigate = useNavigate();
   const { user } = useContext(AuthContext);
-  const [stats, setStats] = useState(() => getCachedData('/transactions/stats')?.data || null);
-  const [transactions, setTransactions] = useState(() => getCachedData('/transactions?limit=5')?.data || []);
-  const [customers, setCustomers] = useState(() => getCachedData('/customers?sort=balance-high')?.data || []);
+  const canViewCustomers = hasPermission(user, 'canViewCustomers');
+  const canAddTransaction = hasPermission(user, 'canAddTransaction');
+  const canViewAnalytics = hasPermission(user, 'canViewAnalytics');
+  const { submitTransactionSafely } = useOfflineSync();
+  const [stats, setStats] = useState(() => (canViewCustomers || canViewAnalytics ? getCachedData('/transactions/stats')?.data : null) || null);
+  const [insights, setInsights] = useState(() => (canViewAnalytics ? getCachedData('/insights/financial-health')?.data : null) || null);
+  const [transactions, setTransactions] = useState(() => (canViewCustomers ? getCachedData('/transactions?limit=5')?.data : []) || []);
+  const [customers, setCustomers] = useState(() => (canViewCustomers ? getCachedData('/customers?sort=balance-high')?.data : []) || []);
   const [loading, setLoading] = useState(() => {
+    if (!canViewCustomers && !canViewAnalytics) return false;
     const hasStats = !!getCachedData('/transactions/stats');
-    const hasCust = !!getCachedData('/customers?sort=balance-high');
+    const hasCust = !canViewCustomers || !!getCachedData('/customers?sort=balance-high');
     return !(hasStats && hasCust);
   });
   const [showTxnModal, setShowTxnModal] = useState(false);
-  const [txnForm, setTxnForm] = useState({ customer: '', type: 'credit', amount: '', description: '', date: new Date().toISOString().split('T')[0], paymentMode: 'cash' });
+  const [txnForm, setTxnForm] = useState({ customer: '', type: 'credit', amount: '', description: '', date: new Date().toISOString().split('T')[0], paymentMode: 'cash', billImageUrl: '' });
   const [submitting, setSubmitting] = useState(false);
   const [sendingEmail, setSendingEmail] = useState({});
-  const [selectedCallCustomer, setSelectedCallCustomer] = useState(null);
+  const [sendingSms, setSendingSms] = useState({});
   const [selectedCustomerId, setSelectedCustomerId] = useState(null);
   const [custFilter, setCustFilter] = useState('all');
   const [custSearch, setCustSearch] = useState('');
@@ -260,6 +270,18 @@ const DashboardPage = () => {
     }
   };
 
+  const handleSmsBill = async (e, customer) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    setSendingSms(prev => ({ ...prev, [customer._id]: true }));
+    try {
+      await sendSmsReminderForCustomer(customer, user?.storeName || user?.name);
+    } finally {
+      setSendingSms(prev => ({ ...prev, [customer._id]: false }));
+    }
+  };
+
   const handleWhatsAppRemind = async (customer) => {
     if (!customer) {
       toast.warning('Please select a customer first');
@@ -289,15 +311,21 @@ const DashboardPage = () => {
   };
 
   const fetchAll = async () => {
+    if (!canViewCustomers && !canViewAnalytics) {
+      setLoading(false);
+      return;
+    }
     try {
-      const [statsRes, txnRes, custRes] = await Promise.all([
-        API.get('/transactions/stats'),
-        API.get('/transactions?limit=5'),
-        API.get('/customers?sort=balance-high'),
+      const [statsRes, txnRes, custRes, insightsRes] = await Promise.all([
+        canViewCustomers || canViewAnalytics ? API.get('/transactions/stats').catch(() => null) : Promise.resolve(null),
+        canViewCustomers ? API.get('/transactions?limit=5').catch(() => null) : Promise.resolve(null),
+        canViewCustomers ? API.get('/customers?sort=balance-high').catch(() => null) : Promise.resolve(null),
+        canViewAnalytics ? API.get('/insights/financial-health').catch(() => null) : Promise.resolve(null),
       ]);
-      if (statsRes.data?.data) setStats(statsRes.data.data);
-      if (txnRes.data?.data) setTransactions(txnRes.data.data);
-      if (custRes.data?.data) setCustomers(custRes.data.data);
+      if (statsRes?.data?.data) setStats(statsRes.data.data);
+      if (txnRes?.data?.data) setTransactions(txnRes.data.data);
+      if (custRes?.data?.data) setCustomers(custRes.data.data);
+      if (insightsRes?.data?.data) setInsights(insightsRes.data.data);
     } catch (err) {
       if (!stats) toast.error('Failed to load dashboard');
     } finally {
@@ -307,6 +335,9 @@ const DashboardPage = () => {
 
   useEffect(() => {
     fetchAll();
+    const onSynced = () => fetchAll();
+    window.addEventListener('offline-sync-complete', onSynced);
+    return () => window.removeEventListener('offline-sync-complete', onSynced);
   }, []);
 
   useSocketSync(fetchAll, ['transactions', 'customers']);
@@ -401,36 +432,55 @@ const DashboardPage = () => {
     if (!txnForm.customer) { toast.error(t('selectCustomer')); return; }
     setSubmitting(true);
     try {
-      await API.post('/transactions', txnForm);
-      toast.success(txnForm.type === 'credit' ? t('udhaarRecorded') : t('paymentRecorded'));
+      const result = await submitTransactionSafely(txnForm);
+      if (result.offlineQueued) {
+        toast.info('Saved offline! Entry will auto-sync when internet returns.');
+      } else {
+        toast.success(txnForm.type === 'credit' ? t('udhaarRecorded') : t('paymentRecorded'));
+      }
       setShowTxnModal(false);
-      setTxnForm({ customer: '', type: 'credit', amount: '', description: '', date: new Date().toISOString().split('T')[0], paymentMode: 'cash' });
-      // Refresh
-      const [statsRes, txnRes, custRes] = await Promise.all([
-        API.get('/transactions/stats'), API.get('/transactions?limit=5'), API.get('/customers?sort=balance-high'),
-      ]);
-      setStats(statsRes.data?.data || {}); setTransactions(txnRes.data?.data || []); setCustomers(custRes.data?.data || []);
+      setTxnForm({ customer: '', type: 'credit', amount: '', description: '', date: new Date().toISOString().split('T')[0], paymentMode: 'cash', billImageUrl: '' });
+      if (!result.offlineQueued) {
+        fetchAll();
+      }
     } catch (err) { toast.error(err.response?.data?.message || 'Failed'); }
     finally { setSubmitting(false); }
   };
 
   const openTxnModal = (type) => {
-    setTxnForm({ ...txnForm, type, customer: '', amount: '', description: '', paymentMode: 'cash' });
+    setTxnForm({ ...txnForm, type, customer: '', amount: '', description: '', paymentMode: 'cash', billImageUrl: '' });
     setShowTxnModal(true);
   };
 
   if (loading && !stats) return (
-    <div className="min-h-screen">
-      <Header title={t('dashboard')} subtitle={t('overviewOfStore')} />
-      <div className="p-4 sm:p-6 lg:p-8 space-y-6 animate-pulse">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div className="min-h-screen space-y-6">
+      <Header title={t('dashboard') || 'Dashboard'} subtitle={t('overviewOfStore') || 'Overview of your store'} />
+      <div className="space-y-6 animate-pulse">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
           {[1, 2, 3, 4].map(i => (
-            <div key={i} className="h-28 bg-soft-gray/40 dark:bg-slate-800 rounded-2xl" />
+            <div key={i} className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="h-3 w-16 bg-slate-200 dark:bg-slate-800 rounded-md" />
+                <div className="w-8 h-8 rounded-xl bg-slate-200 dark:bg-slate-800" />
+              </div>
+              <div className="h-7 w-24 bg-slate-200 dark:bg-slate-800 rounded-lg" />
+              <div className="h-2.5 w-32 bg-slate-100 dark:bg-slate-800/60 rounded-md" />
+            </div>
           ))}
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 h-80 bg-soft-gray/40 dark:bg-slate-800 rounded-2xl" />
-          <div className="h-80 bg-soft-gray/40 dark:bg-slate-800 rounded-2xl" />
+          <div className="lg:col-span-2 p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-4">
+            <div className="h-4 w-36 bg-slate-200 dark:bg-slate-800 rounded-md" />
+            <div className="h-56 bg-slate-100 dark:bg-slate-800/50 rounded-xl" />
+          </div>
+          <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-4">
+            <div className="h-4 w-28 bg-slate-200 dark:bg-slate-800 rounded-md" />
+            <div className="space-y-3">
+              {[1, 2, 3, 4].map(j => (
+                <div key={j} className="h-12 bg-slate-100 dark:bg-slate-800/50 rounded-xl" />
+              ))}
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -449,7 +499,9 @@ const DashboardPage = () => {
         type,
         amount: '',
         description: '',
-        date: new Date().toISOString().split('T')[0]
+        date: new Date().toISOString().split('T')[0],
+        paymentMode: 'cash',
+        billImageUrl: '',
       });
       setShowTxnModal(true);
     } else {
@@ -466,6 +518,7 @@ const DashboardPage = () => {
       />
 
       {/* Top 4 Summary Cards */}
+      {(canViewCustomers || canViewAnalytics) ? (
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
         {/* Card 1: Total Balance */}
         <div className="p-3 sm:p-5 bg-slate-900 text-white rounded-xl sm:rounded-2xl shadow-sm border border-slate-800 flex flex-col justify-between relative overflow-hidden transition-all duration-200 hover:shadow-md">
@@ -553,8 +606,120 @@ const DashboardPage = () => {
           </div>
         </div>
       </div>
+      ) : (
+        <div className="bg-pure-white dark:bg-slate-900 border border-soft-gray dark:border-slate-800 rounded-2xl p-6 text-center space-y-2 shadow-sm">
+          <h3 className="text-base font-bold text-deep-navy dark:text-white">Limited Access Account</h3>
+          <p className="text-xs text-slate-gray dark:text-slate-400 max-w-md mx-auto">
+            Your Primary Shop Owner has not enabled customer balances or analytics for your role. You can view and update your personal profile details in Settings.
+          </p>
+          <Link to="/settings" className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-orange text-white text-xs font-bold decoration-none mt-2">
+            Open My Profile
+          </Link>
+        </div>
+      )}
+
+      {/* Shopkeeper Financial Health Score & AI Business Advisor */}
+      {canViewAnalytics && insights && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Financial Health Score Card */}
+          <div className="lg:col-span-5 bg-pure-white dark:bg-slate-900 border border-soft-gray dark:border-slate-800 rounded-2xl shadow-sm p-5 flex flex-col justify-between text-left">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>Shop Financial Health</span>
+                </div>
+                <div className="flex items-baseline gap-2.5 mt-2">
+                  <span className="text-3xl sm:text-4xl font-black text-deep-navy dark:text-white font-outfit">
+                    {insights.healthScore}
+                  </span>
+                  <span className="text-xs font-bold text-slate-400">/ 100</span>
+                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                    insights.healthScore >= 85 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' :
+                    insights.healthScore >= 70 ? 'bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300' :
+                    'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                  }`}>
+                    {insights.healthGrade}
+                  </span>
+                </div>
+              </div>
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                Collection Rate: <strong className="text-emerald-600 dark:text-emerald-400">{insights.collectionRate}%</strong>
+              </span>
+            </div>
+
+            <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden my-3.5">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${
+                  insights.healthScore >= 85 ? 'bg-emerald-500' :
+                  insights.healthScore >= 70 ? 'bg-blue-500' : 'bg-amber-500'
+                }`}
+                style={{ width: `${insights.healthScore}%` }}
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+              <div>
+                <span className="text-[10px] text-slate-400 font-bold uppercase block">Month Credit</span>
+                <span className="font-black text-rose-600 dark:text-rose-400">₹{(insights.monthlyCredit || 0).toLocaleString('en-IN')}</span>
+              </div>
+              <div>
+                <span className="text-[10px] text-slate-400 font-bold uppercase block">Collected</span>
+                <span className="font-black text-emerald-600 dark:text-emerald-400">₹{(insights.monthlyCollected || 0).toLocaleString('en-IN')}</span>
+              </div>
+              <div>
+                <span className="text-[10px] text-slate-400 font-bold uppercase block">Overdue</span>
+                <span className="font-black text-amber-600 dark:text-amber-400">₹{(insights.overdueAmount || 0).toLocaleString('en-IN')}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* AI Business Advisor Card */}
+          <div className="lg:col-span-7 bg-pure-white dark:bg-slate-900 border border-soft-gray dark:border-slate-800 rounded-2xl shadow-sm p-5 text-left space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                <Sparkles className="w-4 h-4" />
+                <span>AI Business Advisor</span>
+              </div>
+              <span className="text-[11px] font-semibold text-slate-400">Smart Ledger Recommendations</span>
+            </div>
+
+            <div className="space-y-2.5">
+              {(insights.advisorSuggestions || []).slice(0, 3).map((sug) => (
+                <div
+                  key={sug.id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl border border-slate-200/70 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40"
+                >
+                  <div className="flex items-start gap-2.5">
+                    {sug.severity === 'high' ? (
+                      <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                    ) : (
+                      <TrendingUp className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                    )}
+                    <div>
+                      <div className="text-xs font-black text-deep-navy dark:text-white">{sug.title}</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">{sug.detail}</div>
+                    </div>
+                  </div>
+                  {sug.actionRoute && (
+                    <button
+                      type="button"
+                      onClick={() => navigate(sug.actionRoute)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-800 shrink-0 cursor-pointer"
+                    >
+                      <span>{sug.actionLabel}</span>
+                      <ArrowRight className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Grid Section */}
+      {canViewCustomers && (
       <div className="grid grid-cols-12 gap-6">
         {/* Left Column (8 cols): Customer Table & Bottom Widgets */}
         <div className="col-span-12 lg:col-span-8 space-y-6">
@@ -569,12 +734,14 @@ const DashboardPage = () => {
                 <p className="text-xs text-slate-gray dark:text-slate-400 max-w-xs mt-1 mb-4">
                   Manage your digital khata records easily. Add your first customer to get started.
                 </p>
-                <button
-                  onClick={() => setShowCustModal(true)}
-                  className="px-4 py-2.5 bg-orange hover:bg-orange-hover text-white font-bold text-xs rounded-xl transition-all shadow-xs cursor-pointer border-none flex items-center gap-2"
-                >
-                  <HiOutlinePlus size={16} /> Add Customer
-                </button>
+                {canAddTransaction && (
+                  <button
+                    onClick={() => setShowCustModal(true)}
+                    className="px-4 py-2.5 bg-orange hover:bg-orange-hover text-white font-bold text-xs rounded-xl transition-all shadow-xs cursor-pointer border-none flex items-center gap-2"
+                  >
+                    <HiOutlinePlus size={16} /> Add Customer
+                  </button>
+                )}
               </div>
             ) : (
               <>
@@ -821,34 +988,27 @@ const DashboardPage = () => {
                                       <HiOutlineUser size={14} className="text-slate-gray" />
                                       View Ledger
                                     </button>
-                                    <button
-                                      onClick={() => {
-                                        setTxnForm({
-                                          customer: c._id,
-                                          type: 'credit',
-                                          amount: '',
-                                          description: '',
-                                          date: new Date().toISOString().split('T')[0],
-                                          paymentMode: 'cash'
-                                        });
-                                        setShowTxnModal(true);
-                                        setActiveDropdownId(null);
-                                      }}
-                                      className="w-full text-left px-3.5 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs text-deep-navy dark:text-white font-semibold flex items-center gap-2 border-none bg-transparent cursor-pointer"
-                                    >
-                                      <HiOutlinePlus size={14} className="text-slate-gray" />
-                                      Add Entry
-                                    </button>
-                                    <button
-                                      onClick={() => {
-                                        setSelectedCallCustomer(c);
-                                        setActiveDropdownId(null);
-                                      }}
-                                      className="w-full text-left px-3.5 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs text-orange font-bold flex items-center gap-2 border-none bg-transparent cursor-pointer"
-                                    >
-                                      <HiOutlinePhone size={14} className="text-orange" />
-                                      Start AI Call
-                                    </button>
+                                    {canAddTransaction && (
+                                      <button
+                                        onClick={() => {
+                                          setTxnForm({
+                                            customer: c._id,
+                                            type: 'credit',
+                                            amount: '',
+                                            description: '',
+                                            date: new Date().toISOString().split('T')[0],
+                                            paymentMode: 'cash',
+                                            billImageUrl: '',
+                                          });
+                                          setShowTxnModal(true);
+                                          setActiveDropdownId(null);
+                                        }}
+                                        className="w-full text-left px-3.5 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs text-deep-navy dark:text-white font-semibold flex items-center gap-2 border-none bg-transparent cursor-pointer"
+                                      >
+                                        <HiOutlinePlus size={14} className="text-slate-gray" />
+                                        Add Entry
+                                      </button>
+                                    )}
                                     <button
                                       onClick={(e) => {
                                         handleEmailRemind(e, c);
@@ -858,7 +1018,18 @@ const DashboardPage = () => {
                                       className="w-full text-left px-3.5 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs text-deep-navy dark:text-white font-semibold flex items-center gap-2 border-none bg-transparent cursor-pointer disabled:opacity-50"
                                     >
                                       <HiOutlineBell size={14} className="text-slate-gray" />
-                                      {sendingEmail[c._id] ? 'Sending...' : 'Send Reminder'}
+                                      {sendingEmail[c._id] ? 'Sending...' : 'Send Email Bill'}
+                                    </button>
+                                    <button
+                                      onClick={(e) => {
+                                        handleSmsBill(e, c);
+                                        setActiveDropdownId(null);
+                                      }}
+                                      disabled={sendingSms[c._id]}
+                                      className="w-full text-left px-3.5 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs text-emerald-700 dark:text-emerald-400 font-semibold flex items-center gap-2 border-none bg-transparent cursor-pointer disabled:opacity-50"
+                                    >
+                                      <FaSms size={14} className="text-emerald-600" />
+                                      {sendingSms[c._id] ? 'Opening...' : 'SMS Reminder'}
                                     </button>
                                   </div>
                                 </>
@@ -920,6 +1091,7 @@ const DashboardPage = () => {
             </div>
 
             {/* Widget 2: Reports Summary */}
+            {canViewAnalytics && (
             <div className="bg-pure-white dark:bg-slate-900 border border-soft-gray dark:border-slate-800 rounded-2xl shadow-sm p-4 sm:p-5 flex flex-col justify-between">
               <div>
                 <h3 className="text-sm font-bold text-deep-navy dark:text-white mb-3">{t('reportsOverview') || 'Reports Summary'}</h3>
@@ -965,6 +1137,7 @@ const DashboardPage = () => {
                 </div>
               </div>
             </div>
+            )}
           </div>
 
           {/* Mobile Secondary Widget Tab (md:hidden) - compact single widget with tab switcher */}
@@ -979,15 +1152,17 @@ const DashboardPage = () => {
               >
                 Recent
               </button>
-              <button
-                type="button"
-                onClick={() => setMobileWidgetTab('reports')}
-                className={`flex-1 py-1.5 text-xs font-bold rounded-lg border-none cursor-pointer transition-all ${
-                  mobileWidgetTab === 'reports' ? 'bg-pure-white dark:bg-slate-700 text-deep-navy dark:text-white shadow-xs' : 'text-slate-gray'
-                }`}
-              >
-                Reports
-              </button>
+              {canViewAnalytics && (
+                <button
+                  type="button"
+                  onClick={() => setMobileWidgetTab('reports')}
+                  className={`flex-1 py-1.5 text-xs font-bold rounded-lg border-none cursor-pointer transition-all ${
+                    mobileWidgetTab === 'reports' ? 'bg-pure-white dark:bg-slate-700 text-deep-navy dark:text-white shadow-xs' : 'text-slate-gray'
+                  }`}
+                >
+                  Reports
+                </button>
+              )}
             </div>
 
             {mobileWidgetTab === 'transactions' && (
@@ -1021,7 +1196,7 @@ const DashboardPage = () => {
               </div>
             )}
 
-            {mobileWidgetTab === 'reports' && (
+            {canViewAnalytics && mobileWidgetTab === 'reports' && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <div>
@@ -1050,12 +1225,23 @@ const DashboardPage = () => {
             <div className="flex justify-between items-center pb-3 border-b border-soft-gray/50 dark:border-slate-800">
               <h3 className="text-base font-bold text-deep-navy dark:text-white">{t('customerDetails') || 'Customer Details'}</h3>
               {activeCustomer && (
-                <button
-                  onClick={() => navigate(`/customers/${activeCustomer._id}`)}
-                  className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-deep-navy dark:text-white font-bold text-xs rounded-lg transition-colors border-none cursor-pointer flex items-center gap-1"
-                >
-                  <HiOutlineUser size={13} /> View Ledger
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={(e) => handleSmsBill(e, activeCustomer)}
+                    disabled={sendingSms[activeCustomer._id]}
+                    className="px-2.5 py-1 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-bold text-xs rounded-lg transition-colors border border-emerald-500/20 cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                    title="Send Payment Reminder via Phone SMS"
+                  >
+                    <FaSms size={12} /> {sendingSms[activeCustomer._id] ? 'Opening...' : 'SMS Reminder'}
+                  </button>
+                  <button
+                    onClick={() => navigate(`/customers/${activeCustomer._id}`)}
+                    className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-deep-navy dark:text-white font-bold text-xs rounded-lg transition-colors border-none cursor-pointer flex items-center gap-1"
+                  >
+                    <HiOutlineUser size={13} /> View Ledger
+                  </button>
+                </div>
               )}
             </div>
 
@@ -1172,27 +1358,30 @@ const DashboardPage = () => {
                 </div>
 
                 {/* Main Prominent Action Buttons */}
-                <div className="flex gap-3 pt-1">
-                  <button
-                    onClick={() => openCustomerTxnModal('credit')}
-                    className="flex-1 py-2.5 px-3 rounded-xl font-bold text-xs transition-all shadow-xs cursor-pointer border-none bg-rose-600 hover:bg-rose-700 text-white active:scale-[0.98]"
-                  >
-                    + Add Udhar
-                  </button>
-                  <button
-                    onClick={() => openCustomerTxnModal('debit')}
-                    className="flex-1 py-2.5 px-3 rounded-xl font-bold text-xs transition-all shadow-xs cursor-pointer border-none bg-emerald-600 hover:bg-emerald-700 text-white active:scale-[0.98]"
-                  >
-                    Get Paid
-                  </button>
-                </div>
+                {canAddTransaction && (
+                  <div className="flex gap-3 pt-1">
+                    <button
+                      onClick={() => openCustomerTxnModal('credit')}
+                      className="flex-1 py-2.5 px-3 rounded-xl font-bold text-xs transition-all shadow-xs cursor-pointer border-none bg-rose-600 hover:bg-rose-700 text-white active:scale-[0.98]"
+                    >
+                      + Add Udhar
+                    </button>
+                    <button
+                      onClick={() => openCustomerTxnModal('debit')}
+                      className="flex-1 py-2.5 px-3 rounded-xl font-bold text-xs transition-all shadow-xs cursor-pointer border-none bg-emerald-600 hover:bg-emerald-700 text-white active:scale-[0.98]"
+                    >
+                      Get Paid
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>
         </div>
       </div>
+      )}
 
-      {isSupported && (
+      {isSupported && canAddTransaction && (
         <button
           className={`fixed bottom-20 right-18 sm:right-20 lg:bottom-6 lg:right-24 w-12 h-12 lg:w-13 lg:h-13 bg-orange text-white rounded-full flex items-center justify-center shadow-lg border-none cursor-pointer hover:bg-orange-hover hover:scale-105 transition-all z-40 ${
             listening ? 'ring-4 ring-rose-600/30 bg-rose-600 animate-pulse' : ''
@@ -1330,28 +1519,30 @@ const DashboardPage = () => {
             </div>
 
             {/* Action Buttons: Add Udhar / Get Paid */}
-            <div className="flex gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowMobileCustModal(false);
-                  openCustomerTxnModal('credit');
-                }}
-                className="flex-1 py-3 px-3 rounded-xl font-bold text-xs shadow-xs cursor-pointer border-none bg-rose-600 hover:bg-rose-700 text-white active:scale-[0.98] transition-all"
-              >
-                + Add Udhar
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowMobileCustModal(false);
-                  openCustomerTxnModal('debit');
-                }}
-                className="flex-1 py-3 px-3 rounded-xl font-bold text-xs shadow-xs cursor-pointer border-none bg-emerald-600 hover:bg-emerald-700 text-white active:scale-[0.98] transition-all"
-              >
-                Get Paid
-              </button>
-            </div>
+            {canAddTransaction && (
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMobileCustModal(false);
+                    openCustomerTxnModal('credit');
+                  }}
+                  className="flex-1 py-3 px-3 rounded-xl font-bold text-xs shadow-xs cursor-pointer border-none bg-rose-600 hover:bg-rose-700 text-white active:scale-[0.98] transition-all"
+                >
+                  + Add Udhar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMobileCustModal(false);
+                    openCustomerTxnModal('debit');
+                  }}
+                  className="flex-1 py-3 px-3 rounded-xl font-bold text-xs shadow-xs cursor-pointer border-none bg-emerald-600 hover:bg-emerald-700 text-white active:scale-[0.98] transition-all"
+                >
+                  Get Paid
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1462,6 +1653,11 @@ const DashboardPage = () => {
               onChange={(e) => setTxnForm({ ...txnForm, date: e.target.value })}
             />
           </div>
+
+          <ProofPhotoInput
+            value={txnForm.billImageUrl || ''}
+            onChange={(val) => setTxnForm((prev) => ({ ...prev, billImageUrl: val }))}
+          />
 
           <div className="flex justify-end gap-2.5 pt-3 border-t border-soft-gray dark:border-slate-800">
             <button
@@ -1621,13 +1817,6 @@ const DashboardPage = () => {
           </div>
         </div>
       )}
-      {/* AI Voice Call Simulator Modal */}
-      <AiVoiceCallModal
-        isOpen={!!selectedCallCustomer}
-        onClose={() => setSelectedCallCustomer(null)}
-        customer={selectedCallCustomer}
-        onCallCompleted={fetchAll}
-      />
     </div>
   );
 };

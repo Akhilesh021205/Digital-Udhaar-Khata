@@ -1,65 +1,73 @@
 const { createWorker } = require('tesseract.js');
 
 /**
- * Extracts real UTR / Ref. No. from Base64 payment screenshot image using Tesseract OCR + Regex Matching
+ * Performs OCR on a Base64 payment screenshot to extract UTR/Ref No and any visible ₹ amount.
  * @param {string} base64Image - Data URL or Base64 string of the payment screenshot
- * @returns {Promise<string|null>} - Extracted 12-digit UTR or null
+ * @returns {Promise<{ utr: string|null, detectedAmount: number|null, rawText: string }>}
  */
-const extractUtrFromScreenshot = async (base64Image) => {
-  if (!base64Image) return null;
+const analyzePaymentScreenshot = async (base64Image) => {
+  if (!base64Image) return { utr: null, detectedAmount: null, rawText: '' };
 
   try {
-    // 1. Prepare base64 buffer or data URI
     let imageInput = base64Image;
     if (base64Image.startsWith('data:image')) {
       const base64Data = base64Image.split(',')[1];
       imageInput = Buffer.from(base64Data, 'base64');
     }
 
-    // 2. Perform OCR using Tesseract.js (English model)
     const worker = await createWorker('eng');
     const { data: { text } } = await worker.recognize(imageInput);
     await worker.terminate();
 
-    console.log('--- OCR Extracted Text Start ---');
-    console.log(text);
-    console.log('--- OCR Extracted Text End ---');
+    if (!text || text.trim().length === 0) {
+      return { utr: null, detectedAmount: null, rawText: '' };
+    }
 
-    if (!text || text.trim().length === 0) return null;
-
-    // 3. Pattern Matching for UTR / Ref No (Paytm, PhonePe, GPay, BHIM)
-    
-    // Pattern A: Match labeled Ref No / UTR e.g. "Ref. No: 625511029987" or "UPI Ref No 625511029987" or "UTR: 625511029987"
+    let utr = null;
     const labelMatch = text.match(/(?:Ref\.?\s*No|UPI\s*Ref(?:\s*No)?|UTR|Txn\s*ID|Transaction\s*ID)[:\s.#]*([0-9]{10,18})/i);
     if (labelMatch && labelMatch[1]) {
       const extracted = labelMatch[1].trim();
       if (extracted.length >= 8 && extracted.length <= 22) {
-        console.log(`✅ OCR Extracted Labeled UTR: ${extracted}`);
-        return extracted;
+        utr = extracted;
       }
     }
 
-    // Pattern B: Search for any standalone 12-digit numerical UTR (Standard Indian UPI Ref format)
-    const twelveDigitMatches = text.match(/\b([0-9]{12})\b/g);
-    if (twelveDigitMatches && twelveDigitMatches.length > 0) {
-      // Find candidate that is not a standard phone number starting with +91 or common timestamp
-      for (const candidate of twelveDigitMatches) {
-        if (!candidate.startsWith('9198') && !candidate.startsWith('9199')) {
-          console.log(`✅ OCR Extracted 12-Digit UTR: ${candidate}`);
-          return candidate;
-        }
+    if (!utr) {
+      const twelveDigitMatches = text.match(/\b([0-9]{12})\b/g);
+      if (twelveDigitMatches && twelveDigitMatches.length > 0) {
+        const nonPhone = twelveDigitMatches.find(c => !c.startsWith('9198') && !c.startsWith('9199'));
+        utr = nonPhone || twelveDigitMatches[0];
       }
-      console.log(`✅ OCR Extracted 12-Digit UTR: ${twelveDigitMatches[0]}`);
-      return twelveDigitMatches[0];
     }
 
-    return null;
+    // Extract currency amount if visible (e.g. "₹1,500", "Rs. 500.00", "INR 2500")
+    let detectedAmount = null;
+    const amtMatch = text.match(/(?:₹|Rs\.?|INR)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+    if (amtMatch && amtMatch[1]) {
+      const parsed = parseFloat(amtMatch[1].replace(/,/g, ''));
+      if (!Number.isNaN(parsed) && parsed > 0) {
+        detectedAmount = parsed;
+      }
+    }
+
+    return { utr, detectedAmount, rawText: text };
   } catch (err) {
-    console.error('Error extracting UTR via Tesseract OCR:', err.message || err);
-    return null;
+    console.error('Error analyzing screenshot via Tesseract OCR:', err.message || err);
+    return { utr: null, detectedAmount: null, rawText: '' };
   }
+};
+
+/**
+ * Extracts real UTR / Ref. No. from Base64 payment screenshot image using Tesseract OCR + Regex Matching
+ * @param {string} base64Image - Data URL or Base64 string of the payment screenshot
+ * @returns {Promise<string|null>} - Extracted 12-digit UTR or null
+ */
+const extractUtrFromScreenshot = async (base64Image) => {
+  const { utr } = await analyzePaymentScreenshot(base64Image);
+  return utr;
 };
 
 module.exports = {
   extractUtrFromScreenshot,
+  analyzePaymentScreenshot,
 };

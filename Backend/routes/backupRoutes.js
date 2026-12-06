@@ -7,9 +7,10 @@ const {
   createCloudBackup,
   restoreCloudBackup
 } = require('../controllers/backupController');
-const { protect } = require('../middleware/authMiddleware');
+const { protect, requirePrimaryOwner } = require('../middleware/authMiddleware');
 
 router.use(protect);
+router.use(requirePrimaryOwner);
 
 router.post('/create', createBackup);
 router.post('/restore', restoreBackup);

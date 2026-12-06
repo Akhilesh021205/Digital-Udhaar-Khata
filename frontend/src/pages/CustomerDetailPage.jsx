@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useContext } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import API, { getCachedCustomer, getCachedData } from '../api/axios';
 import { getDeterministicPrediction, getCustomerBadges } from '../utils/prediction';
+import { hasPermission } from '../utils/permissions';
 import { useSocketSync } from '../hooks/useSocketSync';
 import Header from '../components/Layout/Header';
 import Modal from '../components/Common/Modal';
@@ -10,9 +11,13 @@ import ConfirmDialog from '../components/Common/ConfirmDialog';
 import { useLanguage } from '../context/LanguageContext';
 import { AuthContext } from '../context/AuthContext';
 import { toast } from 'react-toastify';
+import { useOfflineSync } from '../context/OfflineSyncContext';
+import { Award, Gift, AlertTriangle, Calendar } from 'lucide-react';
 import LocationAddressInput, { navigateToAddress } from '../components/Common/LocationAddressInput';
 import MapPickerModal from '../components/Common/MapPickerModal';
 import { geocodeAddressText, buildAddressQuery } from '../utils/geocoder';
+import { sendSmsReminderForCustomer } from '../utils/smsReminder';
+import ProofPhotoInput from '../components/Common/ProofPhotoInput';
 import {
   HiOutlineArrowLeft, HiOutlineArrowUp, HiOutlineArrowDown,
   HiOutlineDocumentDownload, HiOutlineTrash,
@@ -26,7 +31,6 @@ import {
 } from 'react-icons/hi';
 import { FaWhatsapp, FaSms, FaMobileAlt, FaPhone } from 'react-icons/fa';
 import { useSpeechToText } from '../hooks/useSpeechToText';
-import AiVoiceCallModal from '../components/AI/AiVoiceCallModal';
 
 const defaultUserSvg = `
 <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -90,6 +94,9 @@ const CustomerDetailPage = () => {
   const { t, lang } = useLanguage();
   const chatEndRef = useRef(null);
   const { user } = useContext(AuthContext);
+  const canAddTransaction = hasPermission(user, 'canAddTransaction');
+  const canEditLedger = hasPermission(user, 'canEditLedger');
+  const canDeleteTransaction = hasPermission(user, 'canDeleteTransaction');
   const [customer, setCustomer] = useState(() => {
     const cached = getCachedCustomer(id);
     if (cached) {
@@ -146,12 +153,17 @@ const CustomerDetailPage = () => {
   const [deleteId, setDeleteId] = useState(null);
   const [lightboxImg, setLightboxImg] = useState(null);
   const [sendingEmail, setSendingEmail] = useState(false);
+  const [sendingSms, setSendingSms] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingTxn, setEditingTxn] = useState(null);
   const [editForm, setEditForm] = useState({ amount: '', description: '', date: '', paymentStatus: 'PENDING', paymentMode: '' });
   const [showEditCustomer, setShowEditCustomer] = useState(false);
-  const [showAiCallModal, setShowAiCallModal] = useState(false);
   const [showAddressDetails, setShowAddressDetails] = useState(true);
+  const [showRedeemModal, setShowRedeemModal] = useState(false);
+  const [redeemPointsInput, setRedeemPointsInput] = useState('');
+  const [redeemTitle, setRedeemTitle] = useState('Timely Repayment Discount');
+  const [redeeming, setRedeeming] = useState(false);
+  const { submitTransactionSafely } = useOfflineSync();
   const [txnFilter, setTxnFilter] = useState('all');
   const [txnSortOrder, setTxnSortOrder] = useState('desc');
   const [txnSearch, setTxnSearch] = useState('');
@@ -476,30 +488,65 @@ const CustomerDetailPage = () => {
   useEffect(() => { fetchData(); }, [id]);
 
   useSocketSync(fetchData, ['customers', 'transactions']);
+  useEffect(() => {
+    const onSynced = () => fetchData();
+    window.addEventListener('offline-sync-complete', onSynced);
+    return () => window.removeEventListener('offline-sync-complete', onSynced);
+  }, []);
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [transactions]);
 
   const handleAddTxn = async (e) => {
     e.preventDefault();
     setSubmitting(true);
     try {
-      // Send the full ISO datetime so the server stores the exact time of the transaction
       const now = new Date();
       const dateValue = txnForm.date && txnForm.date !== now.toISOString().split('T')[0]
-        ? new Date(txnForm.date).toISOString()   // user picked a past date → midnight of that day
-        : now.toISOString();                       // default → exact current time
-      await API.post('/transactions', {
+        ? new Date(txnForm.date).toISOString()
+        : now.toISOString();
+      const result = await submitTransactionSafely({
         customer: id, type: txnType,
         amount: txnForm.amount, description: txnForm.description, date: dateValue,
         paymentMode: txnForm.paymentMode,
         billImageUrl: billImageBase64,
-      });
-      toast.success(txnType === 'credit' ? t('udhaarRecorded') : t('paymentRecorded'));
+      }, { label: `${customer?.name || 'Customer'} ₹${txnForm.amount}` });
+
+      if (result.offlineQueued) {
+        toast.info('Saved offline! Entry will auto-sync when internet returns.');
+      } else {
+        toast.success(txnType === 'credit' ? t('udhaarRecorded') : t('paymentRecorded'));
+      }
       setShowTxnModal(false);
       setTxnForm({ amount: '', description: '', date: new Date().toISOString().split('T')[0], paymentMode: 'cash' });
       setBillImageBase64('');
-      fetchData();
+      if (!result.offlineQueued) fetchData();
     } catch (err) { toast.error(err.response?.data?.message || 'Failed'); }
     finally { setSubmitting(false); }
+  };
+
+  const handleRedeemPoints = async (e) => {
+    e.preventDefault();
+    const pts = parseInt(redeemPointsInput, 10);
+    if (!pts || pts <= 0) {
+      toast.error('Please enter valid points to redeem.');
+      return;
+    }
+    setRedeeming(true);
+    try {
+      const res = await API.post(`/customers/${id}/redeem-points`, {
+        points: pts,
+        rewardTitle: redeemTitle,
+      });
+      if (res.data?.success) {
+        toast.success(res.data.message);
+        setShowRedeemModal(false);
+        setRedeemPointsInput('');
+        fetchData();
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to redeem points.');
+    } finally {
+      setRedeeming(false);
+    }
   };
 
   const handleDelete = async () => {
@@ -591,6 +638,16 @@ const CustomerDetailPage = () => {
       toast.error(err.response?.data?.message || 'Failed to send Email reminder');
     } finally {
       setSendingEmail(false);
+    }
+  };
+
+  const handleSmsBill = async () => {
+    if (!customer) return;
+    setSendingSms(true);
+    try {
+      await sendSmsReminderForCustomer(customer, user?.storeName || user?.name);
+    } finally {
+      setSendingSms(false);
     }
   };
 
@@ -725,11 +782,11 @@ const CustomerDetailPage = () => {
       <Header title={customer.name} subtitle={customer.phone} />
 
       {/* Top Nav Action Row */}
-      <div className="flex items-center justify-between gap-3 mb-4">
-        <Link to="/customers" className="inline-flex items-center gap-1.5 text-slate-gray hover:text-deep-navy font-semibold text-xs sm:text-sm transition-colors decoration-none">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
+        <Link to="/customers" className="inline-flex items-center gap-1.5 text-slate-gray hover:text-deep-navy font-semibold text-xs sm:text-sm transition-colors decoration-none shrink-0">
           <HiOutlineArrowLeft /> {t('backToCustomers')}
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
           {customer.balance > 0 && (
             <button
               type="button"
@@ -748,13 +805,32 @@ const CustomerDetailPage = () => {
           )}
           <button
             type="button"
-            onClick={openEditCustomerModal}
-            className="px-2.5 py-1.5 bg-soft-white hover:bg-slate-gray/10 text-slate-gray hover:text-deep-navy border border-soft-gray font-bold text-xs rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
-            title="Edit Customer Profile"
+            onClick={handleSmsBill}
+            disabled={sendingSms}
+            className="px-2.5 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-bold text-xs rounded-lg transition-colors flex items-center gap-1 border border-emerald-500/20 cursor-pointer shadow-xs"
+            title="Send Payment Reminder via Phone SMS"
           >
-            <HiOutlinePencil size={13} />
-            <span className="hidden sm:inline">Edit</span>
+            {sendingSms ? (
+              <span className="w-3 h-3 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+            ) : (
+              <FaSms size={13} />
+            )}
+            <span>
+              <span className="hidden sm:inline">SMS Reminder</span>
+              <span className="sm:hidden">SMS</span>
+            </span>
           </button>
+          {canEditLedger && (
+            <button
+              type="button"
+              onClick={openEditCustomerModal}
+              className="px-2.5 py-1.5 bg-soft-white hover:bg-slate-gray/10 text-slate-gray hover:text-deep-navy border border-soft-gray font-bold text-xs rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
+              title="Edit Customer Profile"
+            >
+              <HiOutlinePencil size={13} />
+              <span className="hidden sm:inline">Edit</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleDownloadPDF}
@@ -838,7 +914,57 @@ const CustomerDetailPage = () => {
                 {customer.totalTransactions > 0 ? customer.creditScore : '—'}
               </span>
             </div>
+            {(() => {
+              const pred = getDeterministicPrediction(customer);
+              if (!pred.estimatedCollectionDate) return null;
+              return (
+                <div
+                  className="inline-flex items-center gap-1.5 py-1 px-2.5 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/50 rounded-lg text-[11px] font-bold text-indigo-700 dark:text-indigo-300"
+                  title={pred.estimateNote}
+                >
+                  <Calendar className="w-3 h-3 shrink-0" />
+                  <span>Est. Collection: {pred.estimatedCollectionDate} (Estimate)</span>
+                </div>
+              );
+            })()}
           </div>
+        </div>
+
+        {/* Customer Loyalty Rewards Strip */}
+        <div className="mb-3 p-3 rounded-xl border border-amber-200/80 dark:border-amber-900/40 bg-amber-50/60 dark:bg-amber-950/20 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-left">
+            <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+              <Award className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-black text-slate-900 dark:text-white">
+                  Loyalty Rewards • {customer.loyaltyTier || 'Bronze'} Tier
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-amber-200/70 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200 text-[10px] font-black">
+                  {customer.loyaltyPoints || 0} pts
+                </span>
+              </div>
+              <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                {customer.onTimePaymentsCount || 0} timely repayments • 1 pt = ₹1 discount
+              </span>
+            </div>
+          </div>
+
+          {canAddTransaction && (
+            <button
+              type="button"
+              onClick={() => {
+                setRedeemPointsInput(customer.loyaltyPoints ? String(Math.min(customer.loyaltyPoints, customer.balance > 0 ? Math.floor(customer.balance) : customer.loyaltyPoints)) : '');
+                setShowRedeemModal(true);
+              }}
+              disabled={!customer.loyaltyPoints || customer.loyaltyPoints <= 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold border-none cursor-pointer transition"
+            >
+              <Gift className="w-3.5 h-3.5" />
+              <span>Redeem Reward</span>
+            </button>
+          )}
         </div>
 
         {/* Financial Metrics Strip */}
@@ -880,45 +1006,37 @@ const CustomerDetailPage = () => {
         </div>
 
         {/* Primary Action Button Bar */}
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-soft-gray/40">
-          <button
-            type="button"
-            onClick={() => openTxnModal('credit')}
-            className="flex-1 min-w-[125px] py-2.5 px-3 bg-red-give hover:bg-red-hover text-white rounded-xl shadow-xs flex items-center justify-center gap-1.5 font-bold text-xs sm:text-sm border-none cursor-pointer transition-all active:scale-[0.98]"
-          >
-            <HiOutlineArrowUp size={16} /> {t('youGave')}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openTxnModal('debit')}
-            className="flex-1 min-w-[125px] py-2.5 px-3 bg-green-get hover:bg-green-hover text-white rounded-xl shadow-xs flex items-center justify-center gap-1.5 font-bold text-xs sm:text-sm border-none cursor-pointer transition-all active:scale-[0.98]"
-          >
-            <HiOutlineArrowDown size={16} /> {t('youGot')}
-          </button>
-
-          {isSpeechSupported && (
+        {canAddTransaction && (
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-soft-gray/40">
             <button
               type="button"
-              onClick={toggleVoiceEntry}
-              className={`p-2.5 rounded-xl shadow-xs flex items-center justify-center border-none cursor-pointer transition-all active:scale-[0.98] ${isListening ? 'bg-red-give text-white animate-pulse' : 'bg-orange text-white hover:bg-orange-hover'
-                }`}
-              title={isListening ? "Stop Listening" : "Voice Transaction Entry (Telugu/Hindi/English)"}
+              onClick={() => openTxnModal('credit')}
+              className="flex-1 min-w-[125px] py-2.5 px-3 bg-red-give hover:bg-red-hover text-white rounded-xl shadow-xs flex items-center justify-center gap-1.5 font-bold text-xs sm:text-sm border-none cursor-pointer transition-all active:scale-[0.98]"
             >
-              {isListening ? <HiOutlineX size={18} /> : <HiOutlineMicrophone size={18} />}
+              <HiOutlineArrowUp size={16} /> {t('youGave')}
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={() => setShowAiCallModal(true)}
-            className="py-2.5 px-3 bg-gradient-to-r from-orange to-orange-hover text-white font-extrabold text-xs rounded-xl shadow-xs flex items-center justify-center gap-1.5 border-none cursor-pointer transition-all active:scale-[0.98]"
-            title="Start AI Voice Call"
-          >
-            <HiOutlineSparkles size={15} />
-            <span>AI Call</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => openTxnModal('debit')}
+              className="flex-1 min-w-[125px] py-2.5 px-3 bg-green-get hover:bg-green-hover text-white rounded-xl shadow-xs flex items-center justify-center gap-1.5 font-bold text-xs sm:text-sm border-none cursor-pointer transition-all active:scale-[0.98]"
+            >
+              <HiOutlineArrowDown size={16} /> {t('youGot')}
+            </button>
+
+            {isSpeechSupported && (
+              <button
+                type="button"
+                onClick={toggleVoiceEntry}
+                className={`p-2.5 rounded-xl shadow-xs flex items-center justify-center border-none cursor-pointer transition-all active:scale-[0.98] ${isListening ? 'bg-red-give text-white animate-pulse' : 'bg-orange text-white hover:bg-orange-hover'
+                  }`}
+                title={isListening ? "Stop Listening" : "Voice Transaction Entry (Telugu/Hindi/English)"}
+              >
+                {isListening ? <HiOutlineX size={18} /> : <HiOutlineMicrophone size={18} />}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
 
@@ -955,13 +1073,15 @@ const CustomerDetailPage = () => {
                 </span>
               </span>
 
-              <button
-                type="button"
-                onClick={handleOpenVerifyModal}
-                className="px-3.5 py-1.5 bg-orange hover:bg-orange-hover text-white text-xs font-bold rounded-xl transition-all border-none cursor-pointer shadow-xs hover:scale-[1.02] active:scale-[0.98]"
-              >
-                Verify Address
-              </button>
+              {canEditLedger && (
+                <button
+                  type="button"
+                  onClick={handleOpenVerifyModal}
+                  className="px-3.5 py-1.5 bg-orange hover:bg-orange-hover text-white text-xs font-bold rounded-xl transition-all border-none cursor-pointer shadow-xs hover:scale-[1.02] active:scale-[0.98]"
+                >
+                  Verify Address
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1323,7 +1443,7 @@ const CustomerDetailPage = () => {
 
                 const txn = item.data;
                 const isCredit = txn.type === 'credit';
-                const isSettled = txn.paymentStatus === 'Paid';
+                const isSettled = ['Paid', 'PAID', 'SETTLED'].includes(txn.paymentStatus);
                 const utrMatch = txn.description ? txn.description.match(/(?:UTR|Order|ID):\s*([a-zA-Z0-9_-]+)/i) : null;
                 const displayUtr = txn.utr || (utrMatch ? utrMatch[1] : null);
                 const displayPayId = txn.cashfreePaymentId || null;
@@ -1367,6 +1487,15 @@ const CustomerDetailPage = () => {
                             >
                               <HiOutlinePhotograph size={11} /> Bill Attached
                             </button>
+                          )}
+                          {txn.verificationStatus && txn.verificationStatus !== 'verified' && (
+                            <Link
+                              to="/disputes"
+                              className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 text-[9px] font-black inline-flex items-center gap-1"
+                              title={(txn.verificationFlags || []).join(', ')}
+                            >
+                              <AlertTriangle className="w-3 h-3" /> Flagged Claim
+                            </Link>
                           )}
                         </div>
 
@@ -1445,13 +1574,15 @@ const CustomerDetailPage = () => {
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
                                 Pending
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => handleSettle(txn._id)}
-                                className="px-2 py-0.5 bg-orange/10 hover:bg-orange/20 text-orange border border-orange/30 text-[10px] font-bold rounded-md cursor-pointer transition-colors inline-flex items-center gap-0.5"
-                              >
-                                <HiOutlineCheckCircle size={10} /> Settle
-                              </button>
+                              {canEditLedger && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSettle(txn._id)}
+                                  className="px-2 py-0.5 bg-orange/10 hover:bg-orange/20 text-orange border border-orange/30 text-[10px] font-bold rounded-md cursor-pointer transition-colors inline-flex items-center gap-0.5"
+                                >
+                                  <HiOutlineCheckCircle size={10} /> Settle
+                                </button>
+                              )}
                             </>
                           )
                         ) : (
@@ -1460,42 +1591,48 @@ const CustomerDetailPage = () => {
                               Received
                             </span>
                           ) : (
-                            <div className="flex gap-1 items-center">
-                              <button
-                                type="button"
-                                onClick={() => handleApprovePayment(txn._id)}
-                                className="bg-emerald-500 hover:bg-emerald-600 text-white rounded px-1.5 py-0.5 cursor-pointer text-[8px] font-bold inline-flex items-center gap-0.5"
-                              >
-                                <HiOutlineCheckCircle size={9} /> Approve
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeclinePayment(txn._id)}
-                                className="bg-red-500 hover:bg-red-600 text-white rounded px-1.5 py-0.5 cursor-pointer text-[8px] font-bold inline-flex items-center gap-0.5"
-                              >
-                                <HiOutlineXCircle size={9} /> Decline
-                              </button>
-                            </div>
+                            canEditLedger && (
+                              <div className="flex gap-1 items-center">
+                                <button
+                                  type="button"
+                                  onClick={() => handleApprovePayment(txn._id)}
+                                  className="bg-emerald-500 hover:bg-emerald-600 text-white rounded px-1.5 py-0.5 cursor-pointer text-[8px] font-bold inline-flex items-center gap-0.5"
+                                >
+                                  <HiOutlineCheckCircle size={9} /> Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeclinePayment(txn._id)}
+                                  className="bg-red-500 hover:bg-red-600 text-white rounded px-1.5 py-0.5 cursor-pointer text-[8px] font-bold inline-flex items-center gap-0.5"
+                                >
+                                  <HiOutlineXCircle size={9} /> Decline
+                                </button>
+                              </div>
+                            )
                           )
                         )}
 
                         {/* Edit & Delete Action Buttons */}
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(txn)}
-                          className="p-1 text-slate-gray hover:text-deep-navy dark:hover:text-white bg-transparent border-none cursor-pointer rounded transition-colors"
-                          title="Edit Transaction"
-                        >
-                          <HiOutlinePencil size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteId(txn._id)}
-                          className="p-1 text-slate-gray hover:text-red-give bg-transparent border-none cursor-pointer rounded transition-colors"
-                          title={t('delete')}
-                        >
-                          <HiOutlineTrash size={12} />
-                        </button>
+                        {canEditLedger && (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(txn)}
+                            className="p-1 text-slate-gray hover:text-deep-navy dark:hover:text-white bg-transparent border-none cursor-pointer rounded transition-colors"
+                            title="Edit Transaction"
+                          >
+                            <HiOutlinePencil size={12} />
+                          </button>
+                        )}
+                        {canDeleteTransaction && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteId(txn._id)}
+                            className="p-1 text-slate-gray hover:text-red-give bg-transparent border-none cursor-pointer rounded transition-colors"
+                            title={t('delete')}
+                          >
+                            <HiOutlineTrash size={12} />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1506,6 +1643,7 @@ const CustomerDetailPage = () => {
           )}
 
           {/* Quick Transaction Action Footer */}
+          {canAddTransaction && (
           <div className="p-3 bg-soft-white dark:bg-slate-800/60 border-t border-soft-gray/60 dark:border-slate-800 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-1">
               <button
@@ -1535,6 +1673,7 @@ const CustomerDetailPage = () => {
               </button>
             )}
           </div>
+          )}
         </div>
 
       {/* Add Transaction Modal */}
@@ -1634,54 +1773,11 @@ const CustomerDetailPage = () => {
             />
           </div>
 
-          {/* Add Image (camera / gallery) button */}
-          <div className="pt-1">
-            <label className="block text-xs font-medium text-gray-500 uppercase tracking-wide mb-2">Product / Bill Photo</label>
-            <input
-              type="file"
-              accept="image/*"
-              capture="environment"
-              id="txn-camera-input"
-              className="hidden"
-              onChange={handleTxnPhotoChange}
-            />
-            {!billImageBase64 ? (
-              <button
-                type="button"
-                onClick={() => document.getElementById('txn-camera-input').click()}
-                className="w-full flex items-center justify-center gap-2 py-3 bg-gray-50 hover:bg-gray-100 border border-dashed border-gray-300 hover:border-orange text-gray-600 hover:text-orange rounded-xl text-sm font-medium cursor-pointer transition-colors"
-              >
-                <HiOutlineCamera size={18} className="text-orange" />
-                <span>Add Image</span>
-              </button>
-            ) : (
-              <div className="flex items-center gap-3">
-                <div className="relative w-20 h-20 shrink-0 border border-gray-200 rounded-xl overflow-hidden shadow-sm">
-                  <img
-                    src={billImageBase64}
-                    alt="Preview"
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-                <div className="flex flex-col gap-2">
-                  <button
-                    type="button"
-                    onClick={() => document.getElementById('txn-camera-input').click()}
-                    className="px-3 py-1.5 text-xs font-medium bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg cursor-pointer transition-colors border-none"
-                  >
-                    Change Image
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBillImageBase64('')}
-                    className="px-3 py-1.5 text-xs font-medium bg-red-50 hover:bg-red-100 text-red-600 rounded-lg cursor-pointer transition-colors border-none"
-                  >
-                    Remove
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
+          {/* Upload or Take Proof Photo */}
+          <ProofPhotoInput
+            value={billImageBase64}
+            onChange={setBillImageBase64}
+          />
 
           {/* Live Preview Card */}
           {customer && txnForm.amount && parseFloat(txnForm.amount) > 0 && (() => {
@@ -2089,56 +2185,6 @@ const CustomerDetailPage = () => {
             )}
           </div>
 
-          {/* AI Voice Assistant Settings in Edit Form */}
-          <div className="p-3 bg-orange/5 dark:bg-orange-950/20 border border-orange/20 rounded-xl space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-deep-navy dark:text-white flex items-center gap-1.5">
-                AI Voice Assistant Settings
-              </span>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={customerForm.aiReminderEnabled}
-                  onChange={(e) => setCustomerForm({ ...customerForm, aiReminderEnabled: e.target.checked })}
-                  className="sr-only peer"
-                />
-                <div className="w-9 h-5 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-orange"></div>
-                <span className="ml-2 text-xs font-bold text-slate-gray">
-                  {customerForm.aiReminderEnabled ? 'ON' : 'OFF'}
-                </span>
-              </label>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="block text-[11px] font-bold text-slate-gray uppercase tracking-wider">Preferred Language</label>
-                <select
-                  className="w-full px-3 py-2 bg-pure-white border border-soft-gray rounded-lg text-xs font-semibold focus:outline-none focus:border-orange"
-                  value={customerForm.preferredLanguage}
-                  onChange={(e) => setCustomerForm({ ...customerForm, preferredLanguage: e.target.value })}
-                >
-                  <option value="te-IN">Telugu (తెలుగు)</option>
-                  <option value="hi-IN">Hindi (हिंदी)</option>
-                  <option value="en-IN">English</option>
-                  <option value="ta-IN">Tamil (தமிழ்)</option>
-                  <option value="kn-IN">Kannada (ಕನ್ನಡ)</option>
-                </select>
-              </div>
-
-              <div className="space-y-1">
-                <label className="block text-[11px] font-bold text-slate-gray uppercase tracking-wider">Phone Type</label>
-                <select
-                  className="w-full px-3 py-2 bg-pure-white border border-soft-gray rounded-lg text-xs font-semibold focus:outline-none focus:border-orange"
-                  value={customerForm.phoneType}
-                  onChange={(e) => setCustomerForm({ ...customerForm, phoneType: e.target.value })}
-                >
-                  <option value="smartphone">Smartphone</option>
-                  <option value="basic">Basic Phone (Feature)</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
           <div className="flex justify-end gap-3 pt-3 border-t border-soft-gray">
             <button type="button" className="px-4 py-2.5 bg-transparent border border-soft-gray text-slate-gray hover:bg-slate-gray/5 rounded-xl text-sm font-semibold cursor-pointer transition-colors" onClick={() => setShowEditCustomer(false)}>{t('cancel')}</button>
             <button type="submit" className="px-5 py-2.5 bg-orange hover:bg-orange-hover text-white rounded-xl text-sm font-bold border-none cursor-pointer transition-colors shadow-sm" disabled={submitting}>{submitting ? t('saving') : t('save')}</button>
@@ -2291,14 +2337,6 @@ const CustomerDetailPage = () => {
         </form>
       </Modal>
 
-      {/* AI Voice Assistant Call Simulator Modal */}
-      <AiVoiceCallModal
-        isOpen={showAiCallModal}
-        onClose={() => setShowAiCallModal(false)}
-        customer={customer}
-        onCallCompleted={fetchData}
-      />
-
       {/* Lightbox */}
       {lightboxImg && (
         <div className="fixed inset-0 bg-deep-navy/80 z-50 flex items-center justify-center p-4 cursor-pointer" onClick={() => setLightboxImg(null)}>
@@ -2308,6 +2346,57 @@ const CustomerDetailPage = () => {
 
       <ConfirmDialog isOpen={!!deleteId} onClose={() => setDeleteId(null)} onConfirm={handleDelete}
         title={t('deleteTransaction')} message={t('deleteTransactionMsg')} />
+
+      {/* Redeem Loyalty Rewards Modal */}
+      <Modal
+        isOpen={showRedeemModal}
+        onClose={() => setShowRedeemModal(false)}
+        title="Redeem Customer Loyalty Points"
+      >
+        <form onSubmit={handleRedeemPoints} className="space-y-4 text-left">
+          <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/40 p-3 text-xs">
+            Available Balance: <strong className="text-amber-800 dark:text-amber-300">{customer.loyaltyPoints || 0} Points</strong> (₹{customer.loyaltyPoints || 0} discount value)
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-600 uppercase mb-1">Points to Redeem</label>
+            <input
+              type="number"
+              min="1"
+              max={customer.loyaltyPoints || 0}
+              required
+              value={redeemPointsInput}
+              onChange={(e) => setRedeemPointsInput(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-bold"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-600 uppercase mb-1">Benefit / Discount Label</label>
+            <input
+              type="text"
+              value={redeemTitle}
+              onChange={(e) => setRedeemTitle(e.target.value)}
+              placeholder="e.g. Timely Repayment Discount"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowRedeemModal(false)}
+              className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={redeeming}
+              className="px-5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
+            >
+              {redeeming ? 'Applying...' : 'Apply Discount'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       {isListening && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 backdrop-blur-sm animate-in fade-in duration-300">

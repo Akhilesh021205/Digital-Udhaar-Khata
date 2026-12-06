@@ -1,33 +1,29 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import API from '../api/axios';
 import Logo from '../components/Common/Logo';
 import { toast } from 'react-toastify';
-import { HiOutlineInformationCircle } from 'react-icons/hi';
 
 const ForgotPasswordPage = () => {
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(false);
-  const [devResetUrl, setDevResetUrl] = useState(''); // Helper for local development if email not configured
+  const navigate = useNavigate();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setSuccess('');
-    setDevResetUrl('');
     setLoading(true);
 
     try {
       const response = await API.post('/auth/forgot-password', { email });
-      setSuccess(response.data.message || 'Password reset link has been sent to your email.');
-      toast.success('Reset email sent successfully!');
-      
-      // If server returned resetUrl (logged to console in development fallback), show it to make testing easy
-      if (response.data.resetUrl) {
-        setDevResetUrl(response.data.resetUrl);
-      }
+      setSuccess(response.data.message || 'A unique reset code has been sent to your email.');
+      toast.success('Unique reset code sent to your email!');
+      setTimeout(() => {
+        navigate(`/reset-password?email=${encodeURIComponent(email.trim())}`);
+      }, 900);
     } catch (err) {
       setError(err.response?.data?.message || 'Something went wrong. Please try again.');
       toast.error(err.response?.data?.message || 'Request failed');
@@ -44,7 +40,7 @@ const ForgotPasswordPage = () => {
             <Logo />
           </div>
           <h1 className="text-2xl font-bold text-deep-navy mb-1">Forgot Password</h1>
-          <p className="text-sm text-slate-gray">Enter your email to receive a reset link</p>
+          <p className="text-sm text-slate-gray">Enter your email to reset password</p>
         </div>
         
         {error && (
@@ -56,16 +52,6 @@ const ForgotPasswordPage = () => {
         {success && (
           <div className="bg-green-get/10 border border-green-get/20 rounded-lg p-3.5 mb-4 text-green-get text-sm text-center font-medium">
             {success}
-          </div>
-        )}
-
-        {devResetUrl && (
-          <div className="bg-amber-500/10 border border-amber-500/20 rounded-lg p-3.5 mb-4 text-amber-600 text-xs text-center font-medium">
-            <p className="mb-1 font-bold inline-flex items-center gap-1.5 justify-center"><HiOutlineInformationCircle size={14} className="shrink-0 text-amber-500" /> Local Dev Notice (No SMTP Configured):</p>
-            <p className="mb-2">The reset link was logged to the server console. You can click below to test directly:</p>
-            <a href={devResetUrl} className="text-orange underline font-semibold break-all hover:text-orange-hover">
-              Click here to Reset Password
-            </a>
           </div>
         )}
         
@@ -85,14 +71,14 @@ const ForgotPasswordPage = () => {
             />
           </div>
           <button 
-            className="w-full py-3.5 px-6 font-semibold text-sm rounded-lg bg-orange text-white hover:bg-orange-hover transition-colors shadow-md disabled:opacity-50 disabled:cursor-not-allowed mt-2"
+            className="w-full py-3.5 px-6 font-semibold text-sm rounded-lg bg-orange text-white hover:bg-orange-hover transition-colors shadow-md disabled:opacity-50 disabled:cursor-not-allowed mt-2 cursor-pointer"
             type="submit" 
             disabled={loading}
           >
-            {loading ? 'Sending link...' : 'Send Reset Link'}
+            {loading ? 'Generating code...' : 'Send'}
           </button>
         </form>
-        <div className="text-center mt-6 text-sm text-slate-gray">
+        <div className="text-center mt-3 text-sm text-slate-gray">
           Remember your password? <Link to="/login" className="text-orange font-semibold hover:underline">Sign In</Link>
         </div>
       </div>

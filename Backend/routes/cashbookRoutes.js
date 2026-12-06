@@ -7,14 +7,14 @@ const {
   downloadCashbookReport,
   exportCashbookExcel,
 } = require('../controllers/cashbookController');
-const { protect } = require('../middleware/authMiddleware');
+const { protect, requirePermission } = require('../middleware/authMiddleware');
 
 // Authenticate all routes
 router.use(protect);
 
-router.get('/report', downloadCashbookReport);
-router.get('/export', exportCashbookExcel);
-router.route('/').get(getCashbookEntries).post(createCashbookEntry);
-router.route('/:id').delete(deleteCashbookEntry);
+router.get('/report', requirePermission('canViewCustomers'), downloadCashbookReport);
+router.get('/export', requirePermission('canViewCustomers'), exportCashbookExcel);
+router.route('/').get(requirePermission('canViewCustomers'), getCashbookEntries).post(requirePermission('canAddTransaction'), createCashbookEntry);
+router.route('/:id').delete(requirePermission('canDeleteTransaction'), deleteCashbookEntry);
 
 module.exports = router;

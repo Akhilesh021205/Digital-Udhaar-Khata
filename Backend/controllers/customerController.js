@@ -19,7 +19,7 @@ const getCustomers = async (req, res, next) => {
     const { search, sort } = req.query;
 
     // Check Cache
-    const cacheKey = `customers_${req.user._id}_${search || ''}_${sort || ''}`;
+    const cacheKey = `customers_${req.shopOwnerId || req.user._id}_${search || ''}_${sort || ''}`;
     const cachedData = cache.get(cacheKey);
     if (cachedData) {
       return res.status(200).json({
@@ -29,7 +29,7 @@ const getCustomers = async (req, res, next) => {
       });
     }
 
-    let query = { owner: req.user._id, isDeleted: { $ne: true } };
+    let query = { owner: (req.shopOwnerId || req.user._id), isDeleted: { $ne: true } };
 
     // Search by name or phone (using phoneHash for encrypted phone)
     if (search) {
@@ -98,7 +98,7 @@ const getCustomer = async (req, res, next) => {
   try {
     const customer = await Customer.findOne({
       _id: req.params.id,
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
       isDeleted: { $ne: true }
     }).populate('verifiedBy', 'name email').lean();
 
@@ -207,7 +207,7 @@ const createCustomer = async (req, res, next) => {
     const phoneHash = crypto.createHmac('sha256', ENCRYPTION_KEY).update(phone).digest('hex');
 
     // Check for duplicate phone under same owner
-    const existing = await Customer.findOne({ phoneHash, owner: req.user._id });
+    const existing = await Customer.findOne({ phoneHash, owner: (req.shopOwnerId || req.user._id) });
     if (existing) {
       return res.status(400).json({
         success: false,
@@ -235,12 +235,12 @@ const createCustomer = async (req, res, next) => {
       latitude: latitude !== undefined && latitude !== null ? Number(latitude) : null,
       longitude: longitude !== undefined && longitude !== null ? Number(longitude) : null,
       addressVerificationStatus: 'pending',
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
     });
 
     // Log to permanent customer history
     await CustomerHistory.create({
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
       customerId: customer._id,
       customerName: customer.name,
       customerPhone: customer.phone,
@@ -259,8 +259,8 @@ const createCustomer = async (req, res, next) => {
       device: req.headers['user-agent'] || 'Unknown'
     });
 
-    cache.invalidatePrefix(`customers_${req.user._id}`);
-    cache.invalidatePrefix(`stats_${req.user._id}`);
+    cache.invalidatePrefix(`customers_${req.shopOwnerId || req.user._id}`);
+    cache.invalidatePrefix(`stats_${req.shopOwnerId || req.user._id}`);
     socketService.emitRefresh('customers');
 
     res.status(201).json({
@@ -314,7 +314,7 @@ const updateCustomer = async (req, res, next) => {
 
     const customer = await Customer.findOne({
       _id: req.params.id,
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
       isDeleted: { $ne: true }
     });
 
@@ -365,7 +365,7 @@ const updateCustomer = async (req, res, next) => {
       customer.verifiedAt = null;
 
       await CustomerHistory.create({
-        owner: req.user._id,
+        owner: (req.shopOwnerId || req.user._id),
         customerId: customer._id,
         customerName: customer.name,
         customerPhone: customer.phone,
@@ -387,8 +387,8 @@ const updateCustomer = async (req, res, next) => {
 
     await customer.save();
 
-    cache.invalidatePrefix(`customers_${req.user._id}`);
-    cache.invalidatePrefix(`stats_${req.user._id}`);
+    cache.invalidatePrefix(`customers_${req.shopOwnerId || req.user._id}`);
+    cache.invalidatePrefix(`stats_${req.shopOwnerId || req.user._id}`);
     socketService.emitRefresh('customers');
 
     res.status(200).json({
@@ -416,7 +416,7 @@ const verifyAddress = async (req, res, next) => {
 
     const customer = await Customer.findOne({
       _id: req.params.id,
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
       isDeleted: { $ne: true },
     });
 
@@ -437,7 +437,7 @@ const verifyAddress = async (req, res, next) => {
 
     // Log to CustomerHistory
     await CustomerHistory.create({
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
       customerId: customer._id,
       customerName: customer.name,
       customerPhone: customer.phone,
@@ -457,8 +457,8 @@ const verifyAddress = async (req, res, next) => {
       device: req.headers['user-agent'] || 'Unknown'
     });
 
-    cache.invalidatePrefix(`customers_${req.user._id}`);
-    cache.invalidatePrefix(`stats_${req.user._id}`);
+    cache.invalidatePrefix(`customers_${req.shopOwnerId || req.user._id}`);
+    cache.invalidatePrefix(`stats_${req.shopOwnerId || req.user._id}`);
     socketService.emitRefresh('customers');
 
     // Return populated customer
@@ -516,7 +516,7 @@ const checkGpsDistance = async (req, res, next) => {
 
     const customer = await Customer.findOne({
       _id: req.params.id,
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
       isDeleted: { $ne: true },
     });
 
@@ -572,7 +572,7 @@ const deleteCustomer = async (req, res, next) => {
   try {
     const customer = await Customer.findOne({
       _id: req.params.id,
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
       isDeleted: { $ne: true }
     });
 
@@ -590,7 +590,7 @@ const deleteCustomer = async (req, res, next) => {
 
     // Log to permanent customer history
     await CustomerHistory.create({
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
       customerId: customer._id,
       customerName: customer.name,
       customerPhone: customer.phone,
@@ -601,8 +601,8 @@ const deleteCustomer = async (req, res, next) => {
       action: 'CUSTOMER_DELETED'
     });
 
-    cache.invalidatePrefix(`customers_${req.user._id}`);
-    cache.invalidatePrefix(`stats_${req.user._id}`);
+    cache.invalidatePrefix(`customers_${req.shopOwnerId || req.user._id}`);
+    cache.invalidatePrefix(`stats_${req.shopOwnerId || req.user._id}`);
     socketService.emitRefresh('customers');
 
     res.status(200).json({
@@ -621,7 +621,7 @@ const getTrash = async (req, res, next) => {
     // Auto purge expired items (> 30 days old)
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const expiredCustomers = await Customer.find({
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
       isDeleted: true,
       deletedAt: { $lt: thirtyDaysAgo }
     });
@@ -633,7 +633,7 @@ const getTrash = async (req, res, next) => {
 
     // Return remaining trashed customers
     const trashedCustomers = await Customer.find({
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
       isDeleted: true
     }).sort({ deletedAt: -1 });
 
@@ -652,7 +652,7 @@ const getTrash = async (req, res, next) => {
 const restoreCustomer = async (req, res, next) => {
   try {
     const customer = await Customer.findOneAndUpdate(
-      { _id: req.params.id, owner: req.user._id, isDeleted: true },
+      { _id: req.params.id, owner: (req.shopOwnerId || req.user._id), isDeleted: true },
       { isDeleted: false, deletedAt: null },
       { new: true }
     );
@@ -666,7 +666,7 @@ const restoreCustomer = async (req, res, next) => {
 
     // Log to permanent customer history
     await CustomerHistory.create({
-      owner: req.user._id,
+      owner: (req.shopOwnerId || req.user._id),
       customerId: customer._id,
       customerName: customer.name,
       customerPhone: customer.phone,
@@ -677,14 +677,88 @@ const restoreCustomer = async (req, res, next) => {
       action: 'CREATE'
     });
 
-    cache.invalidatePrefix(`customers_${req.user._id}`);
-    cache.invalidatePrefix(`stats_${req.user._id}`);
+    cache.invalidatePrefix(`customers_${req.shopOwnerId || req.user._id}`);
+    cache.invalidatePrefix(`stats_${req.shopOwnerId || req.user._id}`);
     socketService.emitRefresh('customers');
 
     res.status(200).json({
       success: true,
       message: 'Customer restored successfully',
       data: customer
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Redeem customer loyalty points for a discount / reward
+// @route   POST /api/customers/:id/redeem-points
+const redeemLoyaltyPoints = async (req, res, next) => {
+  try {
+    const ownerId = req.shopOwnerId || req.user._id;
+    const { points, rewardTitle } = req.body;
+    const redeemPts = parseInt(points, 10);
+
+    if (!redeemPts || redeemPts <= 0) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid number of points to redeem.' });
+    }
+
+    const customer = await Customer.findOne({ _id: req.params.id, owner: ownerId, isDeleted: { $ne: true } });
+    if (!customer) {
+      return res.status(404).json({ success: false, message: 'Customer not found' });
+    }
+
+    if ((customer.loyaltyPoints || 0) < redeemPts) {
+      return res.status(400).json({ success: false, message: `Insufficient loyalty points. Available: ${customer.loyaltyPoints || 0}` });
+    }
+
+    // 1 point = ₹1 discount applied to customer balance
+    const discountAmount = redeemPts;
+    const tx = await Transaction.create({
+      customer: customer._id,
+      owner: ownerId,
+      type: 'debit',
+      amount: discountAmount,
+      description: `Loyalty Reward Redeemed: ${rewardTitle || 'Bill Discount'} (${redeemPts} pts)`,
+      paymentStatus: 'SETTLED',
+      paymentMode: 'none',
+      date: new Date(),
+    });
+
+    customer.loyaltyPoints = (customer.loyaltyPoints || 0) - redeemPts;
+    customer.totalPointsRedeemed = (customer.totalPointsRedeemed || 0) + redeemPts;
+    customer.balance = Math.max(0, customer.balance - discountAmount);
+    customer.totalTransactions = (customer.totalTransactions || 0) + 1;
+    await customer.save();
+
+    await CustomerHistory.create({
+      owner: ownerId,
+      customerId: customer._id,
+      customerName: customer.name,
+      customerPhone: customer.phone,
+      transactionId: tx._id,
+      type: 'debit',
+      amount: discountAmount,
+      description: `Loyalty Reward Redeemed: ${rewardTitle || 'Bill Discount'} (${redeemPts} pts)`,
+      date: new Date(),
+      action: 'CREATE',
+    });
+
+    cache.invalidatePrefix(`customers_${ownerId}`);
+    cache.invalidatePrefix(`stats_${ownerId}`);
+    cache.invalidatePrefix(`txns_${ownerId}`);
+    socketService.emitRefresh('customers');
+    socketService.emitRefresh('transactions');
+
+    res.status(200).json({
+      success: true,
+      message: `Redeemed ${redeemPts} points (₹${discountAmount} discount applied)!`,
+      data: {
+        loyaltyPoints: customer.loyaltyPoints,
+        totalPointsRedeemed: customer.totalPointsRedeemed,
+        loyaltyTier: customer.loyaltyTier,
+        balance: customer.balance,
+      },
     });
   } catch (error) {
     next(error);
@@ -701,4 +775,5 @@ module.exports = {
   deleteCustomer,
   getTrash,
   restoreCustomer,
+  redeemLoyaltyPoints,
 };

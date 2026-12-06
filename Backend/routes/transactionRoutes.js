@@ -10,17 +10,17 @@ const {
   updateTransaction,
   getStats,
 } = require('../controllers/transactionController');
-const { protect } = require('../middleware/authMiddleware');
+const { protect, requirePermission, requireAnyPermission } = require('../middleware/authMiddleware');
 const verifyBlockchain = require('../middleware/verifyBlockchain');
 
 router.use(protect);
 router.use(verifyBlockchain);
 
-router.get('/stats', getStats);
-router.route('/').get(getTransactions).post(createTransaction);
-router.put('/:id/settle', settleTransaction);
-router.put('/:id/approve', approveTransaction);
-router.put('/:id/decline', declineTransaction);
-router.route('/:id').delete(deleteTransaction).put(updateTransaction);
+router.get('/stats', requireAnyPermission('canViewCustomers', 'canViewAnalytics'), getStats);
+router.route('/').get(requirePermission('canViewCustomers'), getTransactions).post(requirePermission('canAddTransaction'), createTransaction);
+router.put('/:id/settle', requirePermission('canEditLedger'), settleTransaction);
+router.put('/:id/approve', requirePermission('canEditLedger'), approveTransaction);
+router.put('/:id/decline', requirePermission('canEditLedger'), declineTransaction);
+router.route('/:id').delete(requirePermission('canDeleteTransaction'), deleteTransaction).put(requirePermission('canEditLedger'), updateTransaction);
 
 module.exports = router;
