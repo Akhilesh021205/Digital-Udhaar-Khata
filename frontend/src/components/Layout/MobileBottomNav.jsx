@@ -19,7 +19,7 @@ const MobileBottomNav = () => {
           { to: '/history', icon: HiOutlineClock, label: 'History' },
         ]
       : []),
-    ...(showFamilyTab ? [{ to: '/family-access', icon: HiOutlineUserGroup, label: 'Family' }] : []),
+    ...(showFamilyTab ? [{ to: '/family', icon: HiOutlineUserGroup, label: 'Family' }] : []),
     { to: '/settings', icon: HiOutlineCog, label: t('settings') || 'Settings' },
   ];
 
@@ -28,7 +28,7 @@ const MobileBottomNav = () => {
     else if (to === '/customers') import('../../pages/CustomersPage');
     else if (to === '/cashbook') import('../../pages/CashbookPage');
     else if (to === '/history') import('../../pages/PermanentHistoryPage');
-    else if (to === '/family-access') import('../../pages/FamilyAccessPage');
+    else if (to === '/family') import('../../pages/FamilyAccessPage');
     else if (to === '/settings') import('../../pages/SettingsPage');
   };
 
