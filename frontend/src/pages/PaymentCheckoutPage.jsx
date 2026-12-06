@@ -799,6 +799,44 @@ export default function PaymentCheckoutPage() {
                         </button>
                       </div>
 
+                      <div className={`grid ${data?.ownerPhone ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const resp = await fetch(qrUrl);
+                              const blob = await resp.blob();
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = `UPI-QR-${safeAmt}.png`;
+                              document.body.appendChild(a);
+                              a.click();
+                              document.body.removeChild(a);
+                              URL.revokeObjectURL(url);
+                              toast.success('QR saved! Open your UPI app -> Scan from Gallery.');
+                            } catch {
+                              window.open(qrUrl, '_blank');
+                            }
+                          }}
+                          className="py-2 px-3 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <FaDownload size={11} />
+                          <span>Save QR</span>
+                        </button>
+
+                        {data?.ownerPhone && (
+                          <button
+                            type="button"
+                            onClick={() => copyText('phone', data.ownerPhone)}
+                            className="py-2 px-3 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            {copiedField === 'phone' ? <FaCheck size={10} className="text-emerald-600" /> : <FaRegCopy size={11} />}
+                            <span>{copiedField === 'phone' ? 'Number Copied' : `Copy ${data.ownerPhone}`}</span>
+                          </button>
+                        )}
+                      </div>
+
                       <a
                         href={upiDeepLink}
                         className="w-full py-3.5 px-5 bg-red-900 hover:bg-red-700 active:scale-[0.99] text-white rounded-2xl font-bold text-sm transition-all shadow-sm flex items-center justify-center gap-2 no-underline"
@@ -806,6 +844,9 @@ export default function PaymentCheckoutPage() {
                         <FaMobileAlt size={15} />
                         <span>Pay ₹{safeAmt} via UPI App</span>
                       </a>
+                      <p className="text-[10.5px] text-slate-400 m-0 leading-snug">
+                        If your UPI app shows a risk alert on direct launch, use <strong>Save QR</strong> (Scan from Gallery) or <strong>Copy</strong> UPI ID / mobile number above.
+                      </p>
                     </>
                   ) : (
                     <div className="py-3 text-xs text-slate-600 space-y-1">
