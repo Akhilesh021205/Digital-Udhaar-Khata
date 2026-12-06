@@ -6,6 +6,7 @@ import Modal from '../components/Common/Modal';
 import Loader from '../components/Common/Loader';
 import ConfirmDialog from '../components/Common/ConfirmDialog';
 import ProofPhotoInput from '../components/Common/ProofPhotoInput';
+import { useSocketSync } from '../hooks/useSocketSync';
 import { useLanguage } from '../context/LanguageContext';
 import { toast } from 'react-toastify';
 import { HiOutlineTrash, HiOutlinePlus, HiOutlineCheckCircle, HiOutlinePencil, HiOutlineXCircle, HiOutlinePhotograph, HiOutlineExternalLink } from 'react-icons/hi';
@@ -40,6 +41,7 @@ const TransactionsPage = () => {
   };
 
   useEffect(() => { fetchData(); }, [filters]);
+  useSocketSync(fetchData, ['customers', 'transactions']);
 
   const handleDelete = async () => {
     try {

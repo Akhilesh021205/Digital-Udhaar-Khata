@@ -202,12 +202,18 @@ const CustomersPage = () => {
     if (!quickTxn) return;
     setQuickSubmitting(true);
     try {
+      const now = new Date();
+      const todayStr = now.toISOString().split('T')[0];
+      const dateIso = quickForm.date && quickForm.date !== todayStr
+        ? new Date(`${quickForm.date}T${now.toTimeString().slice(0, 8)}`).toISOString()
+        : now.toISOString();
+
       await API.post('/transactions', {
         customer: quickTxn.customer._id,
         type: quickTxn.type,
         amount: quickForm.amount,
         description: quickForm.description,
-        date: quickForm.date ? new Date(quickForm.date).toISOString() : new Date().toISOString(),
+        date: dateIso,
         paymentMode: quickTxn.type === 'debit' ? quickForm.paymentMode : 'none',
         billImageUrl: quickForm.billImageUrl || '',
       });

@@ -432,7 +432,12 @@ const DashboardPage = () => {
     if (!txnForm.customer) { toast.error(t('selectCustomer')); return; }
     setSubmitting(true);
     try {
-      const result = await submitTransactionSafely(txnForm);
+      const now = new Date();
+      const todayStr = now.toISOString().split('T')[0];
+      const dateIso = txnForm.date && txnForm.date !== todayStr
+        ? new Date(`${txnForm.date}T${now.toTimeString().slice(0, 8)}`).toISOString()
+        : now.toISOString();
+      const result = await submitTransactionSafely({ ...txnForm, date: dateIso });
       if (result.offlineQueued) {
         toast.info('Saved offline! Entry will auto-sync when internet returns.');
       } else {
