@@ -519,6 +519,17 @@ ${transactions.map((t, index) => `${index + 1}. Date: ${new Date(t.date).toLocal
 Here is the list of recent cashbook entries (last 10 business income/expense items):
 ${cashbookEntries.map((e, index) => `${index + 1}. Date: ${new Date(e.date).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}, Type: ${e.type === 'in' ? 'Income (Cash In)' : 'Expense (Cash Out)'}, Amount: ₹${e.amount}, Category: ${e.category}, Description: ${e.description || 'none'}`).join('\n')}
 
+Here is the complete AI Digital Khata application feature map so you can guide the user accurately whenever they ask how or where to use any feature:
+- Dashboard (/dashboard): Total Udhaar, Total Jama, Net Balance, recent entries, quick Add Transaction (with Upload Photo / Take Photo proof), and AI insights.
+- Customers (/customers) & Customer Detail (/customers/:id): Add/edit customers with map/address verification, record Udhaar/Jama with Upload Photo / Take Photo proof, view credit score & AI risk prediction, export PDF/Excel statements, and send Email / SMS Reminder / WhatsApp payment links.
+- Direct UPI Payments (/pay/:token): Zero-API-key direct merchant UPI checkout using the shopkeeper's UPI ID (from Settings -> UPI Payment Settings). Includes Dynamic amount-locked UPI QR code, Save QR, Copy UPI ID / Mobile Number, Pay via UPI App link, Payment Screenshot upload (with Tesseract OCR UTR extraction & duplicate hash blocking), manual 12-digit UTR confirmation, and automatic Khata AI PDF receipt email.
+- Reminders (/reminders): View pending dues and send Email, zero-key SMS Reminder (opens phone Messages app), WhatsApp, or Copy Link reminders.
+- Cashbook (/cashbook): Track daily business Cash In / Cash Out income and expenses.
+- Transaction History (/history) & Transactions (/transactions): Live-synced ledger with attached proof photos & payment screenshots.
+- Disputes & Checks (/disputes): Review and resolve customer-raised balance disputes and check suspicious/flagged payment claims.
+- Family Access (/family-access, also in Mobile bottom bar): Invite family/staff members with granular permissions, email/code verification, and owner Accept/Reject approval notifications in the top Header bell & banner.
+- Settings (/settings): Store profile, Security PIN, Biometric Fingerprint/Face ID lock, Password-protected UPI Payment Settings, Cloud Backup/Restore, Deleted Trash Bin, and Login Activity History.
+
 Rules for your responses:
 1. Answer the user's question accurately using the customer, transaction, and cashbook data provided above.
 2. If they ask about recent transactions, specific items purchased, last payment received, or who paid recently, refer to the transaction and cashbook lists.
