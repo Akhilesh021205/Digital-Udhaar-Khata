@@ -605,7 +605,7 @@ const DashboardPage = () => {
             Welcome back to <strong className="text-deep-navy dark:text-slate-200">{user?.storeName || 'AI Digital Khata'}</strong>
           </p>
         </div>
-        <div className="flex items-center flex-wrap gap-x-3 gap-y-1.5 bg-soft-white dark:bg-slate-800/80 border border-soft-gray/70 dark:border-slate-700 px-3.5 py-2 rounded-xl shrink-0">
+        <div className="flex items-center justify-between gap-3 w-full md:w-auto bg-soft-white dark:bg-slate-800/80 border border-soft-gray/70 dark:border-slate-700 px-3.5 py-2.5 rounded-xl shrink-0">
           {weather && (
             <>
               <div className="flex items-center gap-1.5">
@@ -617,11 +617,11 @@ const DashboardPage = () => {
                   {weather.label}
                 </span>
               </div>
-              <span className="text-slate-gray/40">|</span>
+              <span className="hidden sm:inline text-slate-gray/40">|</span>
             </>
           )}
           <div className="flex items-center gap-1.5">
-            <HiOutlineClock size={18} className="text-orange shrink-0" />
+            <HiOutlineClock size={17} className="text-orange shrink-0" />
             <span className="text-sm sm:text-base font-black text-deep-navy dark:text-white tracking-tight">
               {nowTime.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}
             </span>
