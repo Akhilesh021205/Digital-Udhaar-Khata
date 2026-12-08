@@ -101,7 +101,18 @@ const Header = ({ title, subtitle, onToggleSidebar }) => {
           </div>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0" id="header-actions">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0" id="header-actions">
+          {/* Ask AI (KhataGPT) Header Button */}
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('open-khatagpt'))}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-red-600 to-rose-600 hover:from-rose-600 hover:to-red-600 text-white text-xs font-bold rounded-full shadow-sm hover:shadow transition-all cursor-pointer border-none"
+            title="Ask AI (KhataGPT)"
+            id="ai-chat-btn"
+          >
+            <span>Ask AI</span>
+          </button>
+
           {/* Primary Shop Owner Notifications Bell */}
           {isOwner && (
             <div className="relative" ref={notifRef}>

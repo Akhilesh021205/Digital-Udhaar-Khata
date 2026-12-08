@@ -258,6 +258,12 @@ const AIChatAssistant = () => {
     });
   };
 
+  useEffect(() => {
+    const handleOpenAi = () => setIsOpen(true);
+    window.addEventListener('open-khatagpt', handleOpenAi);
+    return () => window.removeEventListener('open-khatagpt', handleOpenAi);
+  }, []);
+
   const toggleMic = () => {
     if (isListening) {
       stopListening();
@@ -268,26 +274,6 @@ const AIChatAssistant = () => {
 
   return (
     <>
-      {/* Floating Action Button (Elevated above mobile bottom navigation) */}
-      <button
-        onClick={() => setIsOpen(!isOpen)}
-        className="fixed bottom-20 right-4 lg:bottom-6 lg:right-6 z-40 w-12 h-12 sm:w-14 sm:h-14 bg-gradient-to-tr from-red-600 via-rose-600 to-amber-500 hover:from-rose-600 hover:to-red-600 text-white rounded-full flex items-center justify-center shadow-xl hover:shadow-2xl transition-all duration-300 hover:scale-105 border-none cursor-pointer group active:scale-95 touch-manipulation"
-        title="Open KhataGPT Assistant"
-        id="ai-chat-btn"
-      >
-        {isOpen ? (
-          <X className="w-5 h-5 sm:w-6 sm:h-6 animate-in spin-in-90 duration-200" />
-        ) : (
-          <div className="relative flex items-center justify-center">
-            <Bot className="w-5 h-5 sm:w-6 sm:h-6 group-hover:scale-110 transition-transform" />
-            <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-300"></span>
-            </span>
-          </div>
-        )}
-      </button>
-
       {/* Full-Screen Immersive Chat Canvas Overlay (Optimized with 100dvh for mobile address bars) */}
       {isOpen && (
         <div 
