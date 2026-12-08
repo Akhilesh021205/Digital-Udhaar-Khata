@@ -545,13 +545,17 @@ const DashboardPage = () => {
             Welcome back to <strong className="text-deep-navy dark:text-slate-200">{user?.storeName || 'AI Digital Khata'}</strong>
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0 bg-soft-white dark:bg-slate-800/80 border border-soft-gray/70 dark:border-slate-700 px-3 py-1.5 rounded-xl">
-          <HiOutlineClock size={15} className="text-orange shrink-0" />
-          <span className="text-xs font-mono font-bold text-deep-navy dark:text-slate-200">
-            {nowTime.toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}
-            {' • '}
-            {nowTime.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })}
-          </span>
+        <div className="flex items-center gap-2.5 shrink-0 bg-soft-white dark:bg-slate-800/80 border border-soft-gray/70 dark:border-slate-700 px-3.5 py-2 rounded-xl">
+          <HiOutlineClock size={16} className="text-orange shrink-0" />
+          <div className="flex items-center gap-2 text-xs">
+            <span className="font-extrabold text-deep-navy dark:text-white tracking-tight">
+              {nowTime.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}
+            </span>
+            <span className="text-slate-gray/40">|</span>
+            <span className="font-semibold text-slate-gray dark:text-slate-300">
+              {nowTime.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
+            </span>
+          </div>
         </div>
       </div>
 
