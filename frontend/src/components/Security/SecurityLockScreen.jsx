@@ -67,20 +67,16 @@ const successAnimationStyles = `
     animation: ripple 2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   }
   .bahi-khata-grid {
-    background-color: #FFF8F0;
-    background-image: 
-      linear-gradient(rgba(183, 28, 28, 0.03) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(183, 28, 28, 0.03) 1px, transparent 1px),
-      linear-gradient(90deg, transparent 79px, rgba(183, 28, 28, 0.08) 2px, transparent 81px);
-    background-size: 30px 30px, 30px 30px, 100% 100%;
+    background-color: #f8fafc;
+    background-image:
+      radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.22) 1px, transparent 0);
+    background-size: 24px 24px;
   }
   .dark .bahi-khata-grid {
-    background-color: #0c0a09;
-    background-image: 
-      linear-gradient(rgba(245, 158, 11, 0.02) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(245, 158, 11, 0.02) 1px, transparent 1px),
-      linear-gradient(90deg, transparent 79px, rgba(245, 158, 11, 0.05) 2px, transparent 81px);
-    background-size: 30px 30px, 30px 30px, 100% 100%;
+    background-color: #0f172a;
+    background-image:
+      radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.12) 1px, transparent 0);
+    background-size: 24px 24px;
   }
 `;
 
