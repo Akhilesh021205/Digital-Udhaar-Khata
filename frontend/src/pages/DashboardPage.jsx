@@ -545,14 +545,14 @@ const DashboardPage = () => {
             Welcome back to <strong className="text-deep-navy dark:text-slate-200">{user?.storeName || 'AI Digital Khata'}</strong>
           </p>
         </div>
-        <div className="flex items-center gap-2.5 shrink-0 bg-soft-white dark:bg-slate-800/80 border border-soft-gray/70 dark:border-slate-700 px-3.5 py-2 rounded-xl">
-          <HiOutlineClock size={16} className="text-orange shrink-0" />
-          <div className="flex items-center gap-2 text-xs">
-            <span className="font-extrabold text-deep-navy dark:text-white tracking-tight">
+        <div className="flex items-center gap-3 shrink-0 bg-soft-white dark:bg-slate-800/80 border border-soft-gray/70 dark:border-slate-700 px-4 py-2.5 rounded-xl">
+          <HiOutlineClock size={18} className="text-orange shrink-0" />
+          <div className="flex items-center gap-2.5">
+            <span className="text-sm sm:text-base font-extrabold text-deep-navy dark:text-white tracking-tight">
               {nowTime.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}
             </span>
             <span className="text-slate-gray/40">|</span>
-            <span className="font-semibold text-slate-gray dark:text-slate-300">
+            <span className="text-xs sm:text-sm font-semibold text-slate-gray dark:text-slate-300">
               {nowTime.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
             </span>
           </div>
