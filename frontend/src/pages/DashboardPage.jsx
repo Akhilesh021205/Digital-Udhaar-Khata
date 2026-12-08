@@ -490,6 +490,16 @@ const DashboardPage = () => {
     }
   };
 
+  useEffect(() => {
+    const onToggleMic = () => {
+      if (isSupported && canAddTransaction) {
+        handleVoice();
+      }
+    };
+    window.addEventListener('toggle-dashboard-mic', onToggleMic);
+    return () => window.removeEventListener('toggle-dashboard-mic', onToggleMic);
+  });
+
   const handleAddTxn = async (e) => {
     e.preventDefault();
     if (!txnForm.customer) { toast.error(t('selectCustomer')); return; }
@@ -1486,18 +1496,6 @@ const DashboardPage = () => {
           </div>
         </div>
       </div>
-      )}
-
-      {isSupported && canAddTransaction && (
-        <button
-          className={`fixed bottom-20 right-18 sm:right-20 lg:bottom-6 lg:right-24 w-12 h-12 lg:w-13 lg:h-13 bg-orange text-white rounded-full flex items-center justify-center shadow-lg border-none cursor-pointer hover:bg-orange-hover hover:scale-105 transition-all z-40 ${
-            listening ? 'ring-4 ring-rose-600/30 bg-rose-600 animate-pulse' : ''
-          }`}
-          onClick={handleVoice}
-          title={listening ? "Stop Listening" : "Voice Entry"}
-        >
-          {listening ? <HiOutlineX className="w-5 h-5" /> : <HiOutlineMicrophone className="w-5 h-5" />}
-        </button>
       )}
 
       {/* Mobile Customer Details Bottom Sheet Modal (lg:hidden) */}
