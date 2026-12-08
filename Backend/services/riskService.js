@@ -21,7 +21,7 @@ const updateRiskLevel = async (customerId) => {
 
     const transactions = await Transaction.find({ customer: customerId }).sort({ date: 1 });
 
-    let score = 650; // Dynamic, realistic base score for starting customers
+    let score = 750; // Realistic base score matching new customer starting score
     let riskLevel = 'low';
     let duePrediction = 'trusted';
 
@@ -66,15 +66,17 @@ const updateRiskLevel = async (customerId) => {
 
     // 2. Outstanding Balance & Days Since Last Payment Penalties
     if (customer.balance > 0) {
-      // Small balance has minimal penalty, high balances have higher penalties (credit utilization)
-      if (customer.balance <= 1000) {
+      // Trivial balances (<= ₹100) have no utilization penalty; higher balances have scaled penalties
+      if (customer.balance <= 100) {
+        score -= 0;
+      } else if (customer.balance <= 1000) {
         score -= 10;
       } else if (customer.balance <= 5000) {
-        score -= 40;
+        score -= 35;
       } else if (customer.balance <= 10000) {
-        score -= 85;
+        score -= 75;
       } else {
-        score -= 150;
+        score -= 130;
       }
 
       // Check how long they have had an outstanding balance without paying anything back
@@ -125,10 +127,13 @@ const updateRiskLevel = async (customerId) => {
       riskLevel = 'low';
     } else {
       score = Math.min(900, Math.max(300, score));
-      if (score >= 720) {
+      if (customer.balance <= 100 && score >= 500) {
         duePrediction = 'trusted';
         riskLevel = 'low';
-      } else if (score >= 620) {
+      } else if (score >= 700) {
+        duePrediction = 'trusted';
+        riskLevel = 'low';
+      } else if (score >= 580) {
         duePrediction = 'delay';
         riskLevel = 'medium';
       } else {
