@@ -124,6 +124,19 @@ const DashboardPage = () => {
   const [sendingEmail, setSendingEmail] = useState({});
   const [sendingSms, setSendingSms] = useState({});
   const [selectedCustomerId, setSelectedCustomerId] = useState(null);
+  const [nowTime, setNowTime] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowTime(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const greetingText = (() => {
+    const hour = nowTime.getHours();
+    if (hour < 12) return 'Good Morning';
+    if (hour < 17) return 'Good Afternoon';
+    return 'Good Evening';
+  })();
   const [custFilter, setCustFilter] = useState('all');
   const [custSearch, setCustSearch] = useState('');
   const [activeDropdownId, setActiveDropdownId] = useState(null);
@@ -521,6 +534,26 @@ const DashboardPage = () => {
         subtitle={t('overviewOfStore') || 'Overview of your store'}
         onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
       />
+
+      {/* Shopkeeper Welcome Message & Live Time */}
+      <div className="bg-pure-white dark:bg-slate-900 border border-soft-gray dark:border-slate-800 rounded-2xl px-4 py-3.5 sm:px-6 sm:py-4 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="text-base sm:text-lg font-extrabold text-deep-navy dark:text-white m-0 truncate">
+            {greetingText}, {user?.name || 'Shopkeeper'}!
+          </h2>
+          <p className="text-xs text-slate-gray dark:text-slate-400 m-0 mt-0.5 truncate">
+            Welcome back to <strong className="text-deep-navy dark:text-slate-200">{user?.storeName || 'AI Digital Khata'}</strong>
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0 bg-soft-white dark:bg-slate-800/80 border border-soft-gray/70 dark:border-slate-700 px-3 py-1.5 rounded-xl">
+          <HiOutlineClock size={15} className="text-orange shrink-0" />
+          <span className="text-xs font-mono font-bold text-deep-navy dark:text-slate-200">
+            {nowTime.toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}
+            {' • '}
+            {nowTime.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })}
+          </span>
+        </div>
+      </div>
 
       {/* Top 4 Summary Cards */}
       {(canViewCustomers || canViewAnalytics) ? (
