@@ -561,22 +561,23 @@ const CustomersPage = () => {
           <div className="relative flex-1">
             <HiOutlineSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-gray" size={18} />
             <input
-              className="w-full pl-10 pr-4 py-2.5 bg-pure-white border border-soft-gray rounded-xl text-sm focus:outline-none focus:border-orange transition-all placeholder:text-slate-gray/50"
+              className="w-full pl-10 pr-10 py-2.5 bg-pure-white border border-soft-gray rounded-xl text-sm focus:outline-none focus:border-orange transition-all placeholder:text-slate-gray/50"
               placeholder={`${t('search')} ...`}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
             />
+            {isSpeechSupported && (
+              <button
+                type="button"
+                onClick={toggleVoiceEntry}
+                className={`absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg border-none cursor-pointer transition-all flex items-center justify-center ${isListening ? 'bg-red-give text-white animate-pulse' : 'bg-transparent hover:bg-orange/10 text-slate-gray hover:text-orange'
+                  }`}
+                title={isListening ? "Stop Listening" : "Search customer by name using voice"}
+              >
+                {isListening ? <HiOutlineX size={16} /> : <HiOutlineMicrophone size={16} />}
+              </button>
+            )}
           </div>
-          {isSpeechSupported && (
-            <button
-              onClick={toggleVoiceEntry}
-              className={`p-2.5 rounded-xl border-none cursor-pointer transition-all flex items-center justify-center shrink-0 shadow-sm ${isListening ? 'bg-red-give text-white animate-pulse' : 'bg-pure-white border border-soft-gray hover:bg-orange/10 text-slate-gray hover:text-orange'
-                }`}
-              title={isListening ? "Stop Listening" : "Search customer by name using voice"}
-            >
-              {isListening ? <HiOutlineX size={18} /> : <HiOutlineMicrophone size={18} />}
-            </button>
-          )}
         </div>
         {canAddTransaction && (
           <button
