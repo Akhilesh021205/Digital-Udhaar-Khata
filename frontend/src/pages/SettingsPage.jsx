@@ -270,6 +270,7 @@ const SettingsPage = () => {
   const { t } = useLanguage();
   const navigate = useNavigate();
   const fileInputRef = useRef(null);
+  const [activeTab, setActiveTab] = useState('profile');
   
   const [form, setForm] = useState({
     name: user?.name || '',
@@ -1385,29 +1386,45 @@ const SettingsPage = () => {
         <div className="flex items-center gap-2 overflow-x-auto py-1 scrollbar-none">
           <button
             type="button"
-            onClick={() => document.getElementById('profile-section')?.scrollIntoView({ behavior: 'smooth' })}
-            className="px-3 py-1.5 rounded-full text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-red-500 hover:text-red-600 transition-all shadow-2xs cursor-pointer shrink-0"
+            onClick={() => setActiveTab('profile')}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all shadow-2xs cursor-pointer shrink-0 ${
+              activeTab === 'profile'
+                ? 'bg-red-600 text-white border-red-600'
+                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-red-500 hover:text-red-600'
+            }`}
           >
             Store Profile
           </button>
           <button
             type="button"
-            onClick={() => document.getElementById('security-section')?.scrollIntoView({ behavior: 'smooth' })}
-            className="px-3 py-1.5 rounded-full text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-red-500 hover:text-red-600 transition-all shadow-2xs cursor-pointer shrink-0"
+            onClick={() => setActiveTab('security')}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all shadow-2xs cursor-pointer shrink-0 ${
+              activeTab === 'security'
+                ? 'bg-red-600 text-white border-red-600'
+                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-red-500 hover:text-red-600'
+            }`}
           >
             Security & Biometrics
           </button>
           <button
             type="button"
-            onClick={() => document.getElementById('backup-section')?.scrollIntoView({ behavior: 'smooth' })}
-            className="px-3 py-1.5 rounded-full text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-red-500 hover:text-red-600 transition-all shadow-2xs cursor-pointer shrink-0"
+            onClick={() => setActiveTab('backup')}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all shadow-2xs cursor-pointer shrink-0 ${
+              activeTab === 'backup'
+                ? 'bg-red-600 text-white border-red-600'
+                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-red-500 hover:text-red-600'
+            }`}
           >
             Cloud Backup
           </button>
           <button
             type="button"
-            onClick={() => document.getElementById('app-features-details')?.scrollIntoView({ behavior: 'smooth' })}
-            className="px-3.5 py-1.5 rounded-full text-xs font-extrabold bg-gradient-to-r from-red-600/10 to-amber-500/10 text-red-600 dark:text-red-400 border border-red-300 dark:border-red-800/80 hover:scale-105 transition-all shadow-2xs cursor-pointer shrink-0 flex items-center gap-1.5"
+            onClick={() => setActiveTab('features')}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold border transition-all shadow-2xs cursor-pointer shrink-0 flex items-center gap-1.5 ${
+              activeTab === 'features'
+                ? 'bg-red-600 text-white border-red-600'
+                : 'bg-gradient-to-r from-red-600/10 to-amber-500/10 text-red-600 dark:text-red-400 border-red-300 dark:border-red-800/80'
+            }`}
           >
             <HiOutlineSparkles className="text-sm" />
             <span>App Features & Details (v2.0)</span>
@@ -1416,11 +1433,11 @@ const SettingsPage = () => {
       </div>
       )}
 
-      <div className={isFamilyMember ? 'max-w-2xl mx-auto w-full' : 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-start w-full'}>
+      <div className={isFamilyMember || activeTab === 'profile' ? 'max-w-2xl mx-auto w-full' : activeTab === 'features' ? 'hidden' : 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-start w-full'}>
         {/* Left Column: Profile (and Owner-only Security, UPI & Trash Bin) */}
-        <div className={isFamilyMember ? 'space-y-6' : 'lg:col-span-6 space-y-6'}>
+        <div className={isFamilyMember || activeTab === 'profile' ? 'space-y-6' : activeTab === 'backup' ? 'hidden' : 'lg:col-span-6 space-y-6'}>
           {/* 1. Profile Card */}
-          <div id="profile-section" className="bg-pure-white border border-soft-gray rounded-2xl p-7 shadow-sm">
+          <div id="profile-section" className={`${!isFamilyMember && activeTab !== 'profile' ? 'hidden' : ''} bg-pure-white border border-soft-gray rounded-2xl p-7 shadow-sm`}>
             <div className="flex items-center justify-between gap-2 mb-5">
               <h3 className="text-lg font-bold text-deep-navy m-0">
                 {isFamilyMember ? 'Profile Information' : t('storeProfile')}
@@ -1911,7 +1928,7 @@ const SettingsPage = () => {
 
       {/* 8. App Version & Features Information (Placed inside Settings at last) */}
       {!isFamilyMember && (
-      <div id="app-features-details" className="relative mt-10 overflow-hidden bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-6 sm:p-9 shadow-md shadow-slate-200/40 dark:shadow-black/20">
+      <div id="app-features-details" className={`${!isFamilyMember && activeTab !== 'features' ? 'hidden' : ''} relative mt-6 overflow-hidden bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-6 sm:p-9 shadow-md shadow-slate-200/40 dark:shadow-black/20`}>
         {/* Subtle decorative accent line on top */}
         <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-red-600 via-rose-500 to-amber-500" />
         
