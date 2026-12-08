@@ -12,7 +12,7 @@ import { AuthContext } from '../context/AuthContext';
 import { useSpeechToText } from '../hooks/useSpeechToText';
 import { toast } from 'react-toastify';
 import { useOfflineSync } from '../context/OfflineSyncContext';
-import { Sparkles, ShieldCheck, AlertTriangle, TrendingUp, ArrowRight } from 'lucide-react';
+import { Sparkles, ShieldCheck, AlertTriangle, TrendingUp, ArrowRight, Sun, Moon, Cloud, CloudSun, CloudRain, CloudLightning, CloudFog } from 'lucide-react';
 import LocationAddressInput from '../components/Common/LocationAddressInput';
 import { sendSmsReminderForCustomer } from '../utils/smsReminder';
 import ProofPhotoInput from '../components/Common/ProofPhotoInput';
@@ -125,11 +125,61 @@ const DashboardPage = () => {
   const [sendingSms, setSendingSms] = useState({});
   const [selectedCustomerId, setSelectedCustomerId] = useState(null);
   const [nowTime, setNowTime] = useState(() => new Date());
+  const [weather, setWeather] = useState(null); // { temp, label, code, isDay }
 
   useEffect(() => {
     const timer = setInterval(() => setNowTime(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    const fetchWeather = async (lat, lon) => {
+      try {
+        const res = await fetch(
+          `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,is_day`
+        );
+        const json = await res.json();
+        const cur = json?.current;
+        if (!cur || !active) return;
+        const code = Number(cur.weather_code ?? 0);
+        const isDay = cur.is_day === 1;
+        let label = isDay ? 'Sunny' : 'Clear';
+        if ([1, 2].includes(code)) label = 'Partly Cloudy';
+        else if (code === 3) label = 'Cloudy';
+        else if ([45, 48].includes(code)) label = 'Foggy';
+        else if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) label = 'Rainy';
+        else if (code >= 95) label = 'Thunderstorm';
+        setWeather({ temp: Math.round(cur.temperature_2m), label, code, isDay });
+      } catch {
+        // ignore network errors
+      }
+    };
+
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => fetchWeather(pos.coords.latitude, pos.coords.longitude),
+        () => fetchWeather(17.385, 78.4867),
+        { timeout: 4000 }
+      );
+    } else {
+      fetchWeather(17.385, 78.4867);
+    }
+    return () => { active = false; };
+  }, []);
+
+  const renderWeatherIcon = () => {
+    if (!weather) return <Sun size={22} className="text-amber-500 shrink-0" />;
+    const { code, isDay } = weather;
+    if (code >= 95) return <CloudLightning size={22} className="text-amber-500 shrink-0" />;
+    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return <CloudRain size={22} className="text-sky-500 shrink-0" />;
+    if ([45, 48].includes(code)) return <CloudFog size={22} className="text-slate-400 shrink-0" />;
+    if (code === 3) return <Cloud size={22} className="text-slate-500 shrink-0" />;
+    if ([1, 2].includes(code)) return <CloudSun size={22} className="text-amber-500 shrink-0" />;
+    return isDay
+      ? <Sun size={22} className="text-amber-500 shrink-0" />
+      : <Moon size={22} className="text-indigo-400 shrink-0" />;
+  };
 
   const greetingText = (() => {
     const hour = nowTime.getHours();
@@ -535,26 +585,41 @@ const DashboardPage = () => {
         onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
       />
 
-      {/* Shopkeeper Welcome Message & Live Time */}
-      <div className="bg-pure-white dark:bg-slate-900 border border-soft-gray dark:border-slate-800 rounded-2xl px-4 py-3.5 sm:px-6 sm:py-4 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      {/* Shopkeeper Welcome Message, Live Weather & Large Clock */}
+      <div className="bg-pure-white dark:bg-slate-900 border border-soft-gray dark:border-slate-800 rounded-2xl px-5 py-4 sm:px-7 sm:py-5 shadow-2xs flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div className="min-w-0">
-          <h2 className="text-base sm:text-lg font-extrabold text-deep-navy dark:text-white m-0 truncate">
+          <h2 className="text-xl sm:text-2xl font-black text-deep-navy dark:text-white m-0 truncate tracking-tight">
             {greetingText}, {user?.name || 'Shopkeeper'}!
           </h2>
-          <p className="text-xs text-slate-gray dark:text-slate-400 m-0 mt-0.5 truncate">
+          <p className="text-xs sm:text-sm text-slate-gray dark:text-slate-400 m-0 mt-1 truncate">
             Welcome back to <strong className="text-deep-navy dark:text-slate-200">{user?.storeName || 'AI Digital Khata'}</strong>
           </p>
         </div>
-        <div className="flex items-center gap-3 shrink-0 bg-soft-white dark:bg-slate-800/80 border border-soft-gray/70 dark:border-slate-700 px-4 py-2.5 rounded-xl">
-          <HiOutlineClock size={18} className="text-orange shrink-0" />
-          <div className="flex items-center gap-2.5">
-            <span className="text-sm sm:text-base font-extrabold text-deep-navy dark:text-white tracking-tight">
-              {nowTime.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}
-            </span>
-            <span className="text-slate-gray/40">|</span>
-            <span className="text-xs sm:text-sm font-semibold text-slate-gray dark:text-slate-300">
-              {nowTime.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
-            </span>
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {weather && (
+            <div className="flex items-center gap-2.5 bg-soft-white dark:bg-slate-800/80 border border-soft-gray/70 dark:border-slate-700 px-4 py-2.5 rounded-xl">
+              {renderWeatherIcon()}
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-base sm:text-lg font-extrabold text-deep-navy dark:text-white">
+                  {weather.temp}°C
+                </span>
+                <span className="text-xs sm:text-sm font-semibold text-slate-gray dark:text-slate-300">
+                  {weather.label}
+                </span>
+              </div>
+            </div>
+          )}
+          <div className="flex items-center gap-3 bg-soft-white dark:bg-slate-800/80 border border-soft-gray/70 dark:border-slate-700 px-4 py-2.5 rounded-xl">
+            <HiOutlineClock size={22} className="text-orange shrink-0" />
+            <div className="flex items-center gap-2.5">
+              <span className="text-base sm:text-lg font-black text-deep-navy dark:text-white tracking-tight">
+                {nowTime.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}
+              </span>
+              <span className="text-slate-gray/40">|</span>
+              <span className="text-xs sm:text-sm font-semibold text-slate-gray dark:text-slate-300">
+                {nowTime.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
+              </span>
+            </div>
           </div>
         </div>
       </div>
