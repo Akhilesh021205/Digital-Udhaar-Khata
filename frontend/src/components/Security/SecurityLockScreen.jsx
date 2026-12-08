@@ -651,28 +651,29 @@ const SecurityLockScreen = ({ onUnlock }) => {
     <div
       id="lock-screen-wrapper"
       tabIndex={0}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-5 overflow-hidden outline-none bg-slate-950"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-5 overflow-hidden outline-none udhaar-lock-bg"
     >
       <style>{successAnimationStyles}</style>
 
-      {/* Ambient background glows */}
-      <div className="absolute -top-24 -left-24 w-96 h-96 bg-indigo-600/20 rounded-full blur-[130px] pointer-events-none" />
-      <div className="absolute -bottom-24 -right-24 w-96 h-96 bg-emerald-500/15 rounded-full blur-[130px] pointer-events-none" />
+      {/* Ambient background glow */}
+      <div className="absolute w-[350px] h-[350px] bg-orange/10 dark:bg-orange/15 rounded-full blur-[120px] pointer-events-none" />
 
-      {/* Modern Dark Glassmorphic Lock Card */}
-      <div className="w-full max-w-sm sm:max-w-md bg-slate-900/85 backdrop-blur-2xl border border-slate-800/90 rounded-3xl shadow-2xl shadow-black/60 p-6 sm:p-9 flex flex-col justify-between items-center min-h-[520px] sm:min-h-[570px] relative z-10 animate-in fade-in zoom-in-95 duration-300">
+      {/* Lock Card - Compact Split Header Pattern */}
+      <div className="w-full max-w-sm sm:max-w-md bg-[#FAF4F0]/95 dark:bg-[#1A1512]/95 backdrop-blur-xl border border-[#E6DED1]/80 dark:border-slate-800 rounded-[28px] shadow-2xl shadow-stone-950/10 dark:shadow-black/50 p-6 sm:p-8 flex flex-col justify-between items-center relative z-10 animate-in fade-in zoom-in-95 duration-300">
         
-        {/* Header Section */}
-        <div className="w-full flex flex-col items-center text-center">
-          <div className="w-13 h-13 rounded-2xl bg-indigo-500/15 flex items-center justify-center text-indigo-400 border border-indigo-500/30 shadow-lg shadow-indigo-500/10 mb-4">
-            <Shield className="w-6 h-6" />
+        {/* Compact Horizontal Header */}
+        <div className="w-full flex items-center gap-3.5 pb-4 mb-4 border-b border-[#E6DED1]/70 dark:border-slate-800">
+          <div className="w-11 h-11 rounded-2xl bg-orange/10 dark:bg-orange/20 flex items-center justify-center text-orange border border-orange/20 dark:border-orange/30 shrink-0">
+            <Shield className="w-5 h-5" />
           </div>
-          <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight mb-1 font-outfit">
-            AI Digital Khata
-          </h2>
-
-          <h3 className="text-lg font-semibold text-slate-200 mt-1.5 mb-0.5 font-outfit">Welcome Back</h3>
-          <p className="text-xs text-slate-400 font-medium">Enter your PIN to unlock your Khata</p>
+          <div className="text-left">
+            <h2 className="text-xl font-black text-deep-navy dark:text-white tracking-tight font-outfit leading-tight">
+              AI Digital Khata
+            </h2>
+            <p className="text-xs text-slate-gray dark:text-slate-400 font-semibold">
+              Welcome Back · Enter PIN to unlock
+            </p>
+          </div>
         </div>
 
         {/* Dots */}
@@ -687,16 +688,16 @@ const SecurityLockScreen = ({ onUnlock }) => {
               type="button"
               onClick={triggerFingerprintUnlock}
               disabled={verifying || isScanningFingerprint}
-              className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 bg-slate-800/80 hover:bg-slate-800 text-slate-100 rounded-xl text-xs font-semibold border border-slate-700/80 transition-all hover:border-indigo-500/60 cursor-pointer disabled:opacity-50"
+              className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-deep-navy dark:text-white rounded-2xl text-xs font-bold border border-slate-200 dark:border-slate-700 transition-all shadow-2xs hover:border-orange cursor-pointer disabled:opacity-50"
             >
               {isScanningFingerprint ? (
                 <>
-                  <div className="w-3.5 h-3.5 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin" />
+                  <div className="w-3.5 h-3.5 border-2 border-orange border-t-transparent rounded-full animate-spin" />
                   <span>Scanning...</span>
                 </>
               ) : (
                 <>
-                  <LucideFingerprint className="w-4 h-4 text-indigo-400" />
+                  <LucideFingerprint className="w-4 h-4 text-orange" />
                   <span>Fingerprint</span>
                 </>
               )}
@@ -706,23 +707,23 @@ const SecurityLockScreen = ({ onUnlock }) => {
               type="button"
               onClick={triggerFaceIdUnlock}
               disabled={verifying}
-              className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 bg-slate-800/80 hover:bg-slate-800 text-slate-100 rounded-xl text-xs font-semibold border border-slate-700/80 transition-all hover:border-emerald-500/60 cursor-pointer disabled:opacity-50"
+              className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-deep-navy dark:text-white rounded-2xl text-xs font-bold border border-slate-200 dark:border-slate-700 transition-all shadow-2xs hover:border-orange cursor-pointer disabled:opacity-50"
             >
-              <LucideScan className="w-4 h-4 text-emerald-400" />
+              <LucideScan className="w-4 h-4 text-orange" />
               <span>Face ID</span>
             </button>
           </div>
         )}
 
         {/* Keypad */}
-        <div className="grid grid-cols-3 gap-3.5 w-full max-w-[250px] mx-auto mb-5">
+        <div className="grid grid-cols-3 gap-4 w-full max-w-[260px] mx-auto mb-5">
           {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((num) => (
             <button
               key={num}
               type="button"
               onClick={() => handleKeyPress(num)}
               disabled={verifying}
-              className="w-16 h-16 mx-auto rounded-2xl bg-slate-800/70 hover:bg-slate-700/80 active:scale-95 text-white border border-slate-700/60 flex items-center justify-center font-bold text-xl transition-all cursor-pointer disabled:opacity-50"
+              className="pin-key flex items-center justify-center font-bold text-xl cursor-pointer disabled:opacity-50"
             >
               {num}
             </button>
@@ -760,7 +761,7 @@ const SecurityLockScreen = ({ onUnlock }) => {
             type="button"
             onClick={() => handleKeyPress(0)}
             disabled={verifying}
-            className="w-16 h-16 mx-auto rounded-2xl bg-slate-800/70 hover:bg-slate-700/80 active:scale-95 text-white border border-slate-700/60 flex items-center justify-center font-bold text-xl transition-all cursor-pointer disabled:opacity-50"
+            className="pin-key flex items-center justify-center font-bold text-xl cursor-pointer disabled:opacity-50"
           >
             0
           </button>
@@ -769,28 +770,28 @@ const SecurityLockScreen = ({ onUnlock }) => {
             type="button"
             onClick={handleBackspace}
             disabled={verifying}
-            className="w-16 h-16 mx-auto rounded-2xl bg-slate-800/50 hover:bg-slate-700/80 active:scale-95 text-slate-300 hover:text-white border border-slate-700/50 flex items-center justify-center transition-all cursor-pointer disabled:opacity-50"
+            className="pin-key flex items-center justify-center text-deep-navy dark:text-white transition-all cursor-pointer disabled:opacity-50"
           >
-            <HiOutlineBackspace size={22} className="text-current" />
+            <HiOutlineBackspace size={24} className="text-current" />
           </button>
         </div>
 
         {/* Footer Actions */}
-        <div className="w-full text-center space-y-2">
+        <div className="w-full flex items-center justify-between pt-3 border-t border-[#E6DED1]/70 dark:border-slate-800">
           <button
             type="button"
             onClick={() => setShowForgotPinModal(true)}
-            className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 hover:underline bg-transparent border-none cursor-pointer transition-colors block mx-auto py-0.5"
+            className="text-xs font-bold text-orange hover:text-orange-hover hover:underline bg-transparent border-none cursor-pointer transition-colors"
           >
-            Forgot PIN? Verify Account
+            Forgot PIN?
           </button>
 
           <button
             type="button"
             onClick={logout}
-            className="text-[11px] text-slate-400 hover:text-rose-400 hover:underline font-medium bg-transparent border-none cursor-pointer transition-colors block mx-auto"
+            className="text-xs text-slate-gray hover:text-orange hover:underline font-semibold bg-transparent border-none cursor-pointer transition-colors"
           >
-            Sign Out of Account
+            Sign Out
           </button>
         </div>
 
