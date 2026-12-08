@@ -1536,7 +1536,7 @@ const SettingsPage = () => {
             </form>
           </div>
 
-          {!isFamilyMember && (
+          {!isFamilyMember && activeTab === 'security' && (
           <>
           {/* 2. App Security Card */}
           <div className="bg-pure-white border border-soft-gray rounded-2xl p-7 shadow-sm">
@@ -1718,7 +1718,7 @@ const SettingsPage = () => {
         </div>
 
         {/* Right Column: Data Backup, Login Activity & Emergency Lock (Primary Owner Only) */}
-        {!isFamilyMember && (
+        {!isFamilyMember && activeTab === 'backup' && (
         <div className="lg:col-span-6 space-y-6">
           {/* 5. Data Backup & Restore Card */}
           <div className="bg-pure-white border border-soft-gray rounded-2xl p-7 shadow-sm">
