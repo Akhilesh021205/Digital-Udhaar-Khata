@@ -1506,28 +1506,30 @@ const SettingsPage = () => {
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-gray uppercase tracking-wider">{t('yourName')}</label>
-                <input className="w-full px-4 py-2.5 bg-pure-white border border-soft-gray rounded-xl text-sm focus:outline-none focus:border-orange transition-all" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-              </div>
-              {!isFamilyMember && (
+              <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-gray uppercase tracking-wider">{t('storeName')}</label>
-                  <input className="w-full px-4 py-2.5 bg-pure-white border border-soft-gray rounded-xl text-sm focus:outline-none focus:border-orange transition-all" value={form.storeName} onChange={(e) => setForm({ ...form, storeName: e.target.value })} required />
+                  <label className="block text-[11px] font-bold text-slate-gray uppercase tracking-wider">{t('yourName')}</label>
+                  <input className="w-full px-3 py-2 bg-pure-white border border-soft-gray rounded-xl text-sm focus:outline-none focus:border-orange transition-all" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
                 </div>
-              )}
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-gray uppercase tracking-wider">{t('phoneNumber')}</label>
-                <input className="w-full px-4 py-2.5 bg-pure-white border border-soft-gray rounded-xl text-sm focus:outline-none focus:border-orange transition-all" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-              </div>
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-gray uppercase tracking-wider">Profile ID</label>
-                <input
-                  className="w-full px-4 py-2.5 bg-pure-white border border-soft-gray rounded-xl text-sm focus:outline-none focus:border-orange transition-all font-mono"
-                  placeholder="e.g. EMP-01 or KHATA-FAM-01"
-                  value={form.profileId}
-                  onChange={(e) => setForm({ ...form, profileId: e.target.value })}
-                />
+                {!isFamilyMember && (
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-bold text-slate-gray uppercase tracking-wider">{t('storeName')}</label>
+                    <input className="w-full px-3 py-2 bg-pure-white border border-soft-gray rounded-xl text-sm focus:outline-none focus:border-orange transition-all" value={form.storeName} onChange={(e) => setForm({ ...form, storeName: e.target.value })} required />
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold text-slate-gray uppercase tracking-wider">{t('phoneNumber')}</label>
+                  <input className="w-full px-3 py-2 bg-pure-white border border-soft-gray rounded-xl text-sm focus:outline-none focus:border-orange transition-all" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold text-slate-gray uppercase tracking-wider">Profile ID</label>
+                  <input
+                    className="w-full px-3 py-2 bg-pure-white border border-soft-gray rounded-xl text-sm focus:outline-none focus:border-orange transition-all font-mono"
+                    placeholder="e.g. EMP-01"
+                    value={form.profileId}
+                    onChange={(e) => setForm({ ...form, profileId: e.target.value })}
+                  />
+                </div>
               </div>
 
               <button className="inline-flex items-center justify-center px-5 py-2.5 bg-orange hover:bg-orange-hover text-white rounded-xl text-sm font-bold border-none cursor-pointer transition-colors shadow-sm hover:shadow disabled:opacity-50 mt-2" type="submit" disabled={saving}>
